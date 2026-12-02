@@ -1,0 +1,6 @@
+{
+  "name": "LeadPilot AI",
+  "description": "Discover. Analyse. Connect. Convert. AI Lead Generation, Business Intelligence, Outreach and CRM SaaS platform for UK, USA, UAE and India.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
