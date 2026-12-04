@@ -167,9 +167,9 @@ export const AiAuditPage: React.FC<AiAuditPageProps> = ({
           <button
             type="button"
             onClick={() => onDraftOutreachForLead(selectedLeadObj)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-white dark:bg-[#0D1528] px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#14203A] self-start sm:self-auto"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#1f1d26] self-start sm:self-auto"
           >
-            <MessageSquare className="h-3.5 w-3.5 text-violet-500" />
+            <MessageSquare className="h-3.5 w-3.5 text-brand-500" />
             Use Audit in Outreach Studio
           </button>
         )}
@@ -178,7 +178,7 @@ export const AiAuditPage: React.FC<AiAuditPageProps> = ({
       {/* Audit Configuration Form */}
       <form
         onSubmit={handleRunAudit}
-        className="rounded-xl border border-slate-200 dark:border-[#1B2742] bg-white dark:bg-[#0D1528] p-5 space-y-4"
+        className="rounded-xl border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] p-5 space-y-4"
       >
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
           <div>
@@ -188,7 +188,7 @@ export const AiAuditPage: React.FC<AiAuditPageProps> = ({
             <select
               value={selectedLeadId}
               onChange={(e) => handleSelectLead(e.target.value)}
-              className="w-full rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#091022] px-3 py-2 text-sm text-slate-900 dark:text-white"
+              className="w-full rounded-lg border border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#16151a] px-3 py-2 text-sm text-slate-900 dark:text-white"
             >
               <option value="">Manual business audit</option>
               {leads.map((l) => (
@@ -209,7 +209,7 @@ export const AiAuditPage: React.FC<AiAuditPageProps> = ({
               value={businessName}
               onChange={(e) => setBusinessName(e.target.value)}
               placeholder="e.g. Mayfair Skin Aesthetics"
-              className="w-full rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#091022] px-3 py-2 text-sm text-slate-900 dark:text-white"
+              className="w-full rounded-lg border border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#16151a] px-3 py-2 text-sm text-slate-900 dark:text-white"
             />
           </div>
 
@@ -220,7 +220,7 @@ export const AiAuditPage: React.FC<AiAuditPageProps> = ({
             <select
               value={category}
               onChange={(e) => setCategory(e.target.value)}
-              className="w-full rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#091022] px-3 py-2 text-sm text-slate-900 dark:text-white"
+              className="w-full rounded-lg border border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#16151a] px-3 py-2 text-sm text-slate-900 dark:text-white"
             >
               {BUSINESS_CATEGORIES.map((c) => (
                 <option key={c} value={c}>
@@ -239,7 +239,7 @@ export const AiAuditPage: React.FC<AiAuditPageProps> = ({
               value={websiteUrl}
               onChange={(e) => setWebsiteUrl(e.target.value)}
               placeholder="https://example.co.uk"
-              className="w-full rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#091022] px-3 py-2 text-sm text-slate-900 dark:text-white"
+              className="w-full rounded-lg border border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#16151a] px-3 py-2 text-sm text-slate-900 dark:text-white"
             />
           </div>
 
@@ -252,7 +252,7 @@ export const AiAuditPage: React.FC<AiAuditPageProps> = ({
               value={instagramUrl}
               onChange={(e) => setInstagramUrl(e.target.value)}
               placeholder="https://instagram.com/..."
-              className="w-full rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#091022] px-3 py-2 text-sm text-slate-900 dark:text-white"
+              className="w-full rounded-lg border border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#16151a] px-3 py-2 text-sm text-slate-900 dark:text-white"
             />
           </div>
 
@@ -266,20 +266,20 @@ export const AiAuditPage: React.FC<AiAuditPageProps> = ({
                 value={linkedinUrl}
                 onChange={(e) => setLinkedinUrl(e.target.value)}
                 placeholder="LinkedIn URL"
-                className="w-full rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#091022] px-2.5 py-2 text-xs text-slate-900 dark:text-white"
+                className="w-full rounded-lg border border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#16151a] px-2.5 py-2 text-xs text-slate-900 dark:text-white"
               />
               <input
                 type="text"
                 value={location}
                 onChange={(e) => setLocation(e.target.value)}
                 placeholder="City, Country"
-                className="w-full rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#091022] px-2.5 py-2 text-xs text-slate-900 dark:text-white"
+                className="w-full rounded-lg border border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#16151a] px-2.5 py-2 text-xs text-slate-900 dark:text-white"
               />
             </div>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-[#16213B]">
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-[#1f1d26]">
           <div className="flex flex-wrap items-center gap-2">
             {(
               [
@@ -294,8 +294,8 @@ export const AiAuditPage: React.FC<AiAuditPageProps> = ({
                 onClick={() => setAuditScope(opt.id)}
                 className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
                   auditScope === opt.id
-                    ? 'border-violet-600 bg-violet-600 text-white'
-                    : 'border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#091022] text-slate-700 dark:text-slate-300'
+                    ? 'border-brand-600 bg-brand-600 text-white'
+                    : 'border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#16151a] text-slate-700 dark:text-slate-300'
                 }`}
               >
                 {opt.label}
@@ -306,7 +306,7 @@ export const AiAuditPage: React.FC<AiAuditPageProps> = ({
           <button
             type="submit"
             disabled={running}
-            className="inline-flex items-center gap-2 rounded-lg bg-violet-600 hover:bg-violet-700 px-5 py-2.5 text-sm font-semibold text-white transition-colors disabled:opacity-50"
+            className="inline-flex items-center gap-2 rounded-lg bg-brand-600 hover:bg-brand-700 px-5 py-2.5 text-sm font-semibold text-white transition-colors disabled:opacity-50"
           >
             <Sparkles className="h-4 w-4" />
             {running ? 'Analysing Public Signals...' : 'Run AI Business Audit'}
@@ -324,10 +324,10 @@ export const AiAuditPage: React.FC<AiAuditPageProps> = ({
       {(inspection || score) && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           {inspection && (
-            <section className="lg:col-span-7 rounded-xl border border-slate-200 dark:border-[#1B2742] bg-white dark:bg-[#0D1528] p-5 space-y-3">
+            <section className="lg:col-span-7 rounded-xl border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] p-5 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <Globe className="h-4 w-4 text-violet-500" />
+                  <Globe className="h-4 w-4 text-brand-500" />
                   <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
                     Live Public Website Inspection
                   </h3>
@@ -347,25 +347,25 @@ export const AiAuditPage: React.FC<AiAuditPageProps> = ({
                 <p className="text-xs text-amber-700 dark:text-amber-300">{inspection.error}</p>
               ) : (
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
-                  <div className="rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#0A1122] p-2.5">
+                  <div className="rounded-lg border border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#0f0f13] p-2.5">
                     <span className="text-[11px] text-slate-500 dark:text-slate-400">HTTPS</span>
                     <p className="mt-0.5 font-semibold text-slate-900 dark:text-white">
                       {inspection.usesHttps ? 'Enabled' : 'Missing'}
                     </p>
                   </div>
-                  <div className="rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#0A1122] p-2.5">
+                  <div className="rounded-lg border border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#0f0f13] p-2.5">
                     <span className="text-[11px] text-slate-500 dark:text-slate-400">Mobile Viewport</span>
                     <p className="mt-0.5 font-semibold text-slate-900 dark:text-white">
                       {inspection.hasViewportMeta ? 'Present' : 'Missing'}
                     </p>
                   </div>
-                  <div className="rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#0A1122] p-2.5">
+                  <div className="rounded-lg border border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#0f0f13] p-2.5">
                     <span className="text-[11px] text-slate-500 dark:text-slate-400">Lead Form</span>
                     <p className="mt-0.5 font-semibold text-slate-900 dark:text-white">
                       {inspection.hasContactForm ? 'Detected' : 'Not Found'}
                     </p>
                   </div>
-                  <div className="rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#0A1122] p-2.5">
+                  <div className="rounded-lg border border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#0f0f13] p-2.5">
                     <span className="text-[11px] text-slate-500 dark:text-slate-400">Local Schema</span>
                     <p className="mt-0.5 font-semibold text-slate-900 dark:text-white">
                       {inspection.hasLocalSeoSchema ? 'JSON-LD Found' : 'Missing'}
@@ -397,13 +397,13 @@ export const AiAuditPage: React.FC<AiAuditPageProps> = ({
             <section
               className={`${
                 inspection ? 'lg:col-span-5' : 'lg:col-span-12'
-              } rounded-xl border border-slate-200 dark:border-[#1B2742] bg-white dark:bg-[#0D1528] p-5 space-y-3`}
+              } rounded-xl border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] p-5 space-y-3`}
             >
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
                   Lead Opportunity Score
                 </h3>
-                <span className="text-lg font-bold text-violet-600 dark:text-violet-400 tabular-nums">
+                <span className="text-lg font-bold text-brand-600 dark:text-brand-400 tabular-nums">
                   {score.total}/100
                 </span>
               </div>
@@ -412,7 +412,7 @@ export const AiAuditPage: React.FC<AiAuditPageProps> = ({
                 <span className="font-medium">Recommended service:</span> {score.suggestedService}
               </p>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 flex items-start gap-1.5">
-                <ShieldCheck className="h-3.5 w-3.5 text-violet-500 shrink-0 mt-0.5" />
+                <ShieldCheck className="h-3.5 w-3.5 text-brand-500 shrink-0 mt-0.5" />
                 <span>{score.disclaimer}</span>
               </p>
             </section>
@@ -430,13 +430,13 @@ export const AiAuditPage: React.FC<AiAuditPageProps> = ({
           </h3>
           <div className="flex items-center gap-2">
             {findings.length === 0 && (
-              <div className="inline-flex rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-white dark:bg-[#0D1528] p-0.5 text-[11px]">
+              <div className="inline-flex rounded-lg border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] p-0.5 text-[11px]">
                 <button
                   type="button"
                   onClick={() => setHistoryScope('all')}
                   className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
                     historyScope === 'all'
-                      ? 'bg-violet-600 text-white'
+                      ? 'bg-brand-600 text-white'
                       : 'text-slate-600 dark:text-slate-300'
                   }`}
                 >
@@ -447,7 +447,7 @@ export const AiAuditPage: React.FC<AiAuditPageProps> = ({
                   onClick={() => setHistoryScope('lead')}
                   className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
                     historyScope === 'lead'
-                      ? 'bg-violet-600 text-white'
+                      ? 'bg-brand-600 text-white'
                       : 'text-slate-600 dark:text-slate-300'
                   }`}
                 >
@@ -462,7 +462,7 @@ export const AiAuditPage: React.FC<AiAuditPageProps> = ({
         </div>
 
         {activeFindings.length === 0 ? (
-          <div className="rounded-xl border border-slate-200 dark:border-[#1B2742] bg-white dark:bg-[#0D1528] p-10 text-center text-xs text-slate-500 dark:text-slate-400">
+          <div className="rounded-xl border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] p-10 text-center text-xs text-slate-500 dark:text-slate-400">
             Select a lead or enter a business website above and click "Run AI Business Audit" to generate structured findings.
           </div>
         ) : (
@@ -472,11 +472,11 @@ export const AiAuditPage: React.FC<AiAuditPageProps> = ({
               return (
                 <article
                   key={item.id}
-                  className="rounded-xl border border-slate-200 dark:border-[#1B2742] bg-white dark:bg-[#0D1528] p-5 space-y-3"
+                  className="rounded-xl border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] p-5 space-y-3"
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
-                      <p className="text-[11px] font-medium uppercase tracking-wide text-violet-600 dark:text-violet-400">
+                      <p className="text-[11px] font-medium uppercase tracking-wide text-brand-600 dark:text-brand-400">
                         {item.audit_type} audit
                         {'business_name' in item && item.business_name ? ` · ${item.business_name}` : ''}
                       </p>
@@ -520,7 +520,7 @@ export const AiAuditPage: React.FC<AiAuditPageProps> = ({
                     {item.problem_description}
                   </p>
 
-                  <div className="rounded-lg border border-slate-100 dark:border-[#17233D] bg-slate-50 dark:bg-[#0A1122] p-3 space-y-1.5 text-xs">
+                  <div className="rounded-lg border border-slate-100 dark:border-[#1f1d26] bg-slate-50 dark:bg-[#0f0f13] p-3 space-y-1.5 text-xs">
                     <p className="text-slate-700 dark:text-slate-200">
                       <span className="font-semibold">Evidence:</span> {item.evidence}
                     </p>
@@ -529,7 +529,7 @@ export const AiAuditPage: React.FC<AiAuditPageProps> = ({
                         href={evHref}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-[11px] text-violet-600 dark:text-violet-400 hover:underline break-all"
+                        className="inline-flex items-center gap-1 text-[11px] text-brand-600 dark:text-brand-400 hover:underline break-all"
                       >
                         {item.evidence_url} <ExternalLink className="h-3 w-3 shrink-0" />
                       </a>
@@ -542,7 +542,7 @@ export const AiAuditPage: React.FC<AiAuditPageProps> = ({
                       <span className="font-semibold text-slate-900 dark:text-white">Recommended Solution:</span>{' '}
                       {item.solution}
                     </p>
-                    <p className="text-[11px] font-medium text-violet-700 dark:text-violet-300 pt-1">
+                    <p className="text-[11px] font-medium text-brand-700 dark:text-brand-300 pt-1">
                       Suggested Agency Service: {item.suggested_service}
                     </p>
                   </div>

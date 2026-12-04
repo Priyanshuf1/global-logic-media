@@ -61,6 +61,10 @@ export async function apiRequest<T = unknown>(
   }
 
   if (!res.ok) {
+    if (sessionToken && res.status === 401 && data.needsGoogleAuth !== true) {
+      sessionToken = null;
+      window.dispatchEvent(new CustomEvent('leadpilot-auth-invalidated'));
+    }
     const msg =
       typeof data.error === 'string' ? data.error : `Request failed (HTTP ${res.status})`;
     throw new ApiError(msg, res.status, data);

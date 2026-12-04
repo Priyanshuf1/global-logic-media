@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import {
   BarChart3,
   Calendar,
-  Compass,
   FileText,
   Kanban,
   LayoutDashboard,
@@ -14,12 +13,14 @@ import {
   Plug,
   Search,
   Settings,
+  Shield,
   Sparkles,
   Sun,
   Users,
   X,
 } from 'lucide-react';
 import type { NavSection, UserProfile } from '../types';
+import { BrandLogo } from './BrandLogo';
 
 export const NAV_ITEMS: { id: NavSection; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
@@ -34,6 +35,7 @@ export const NAV_ITEMS: { id: NavSection; label: string; icon: React.ComponentTy
   { id: 'analytics', label: 'Analytics', icon: BarChart3 },
   { id: 'integrations', label: 'Integrations', icon: Plug },
   { id: 'settings', label: 'Settings', icon: Settings },
+  { id: 'admin', label: 'Access Control', icon: Shield },
 ];
 
 interface SidebarLayoutProps {
@@ -59,7 +61,20 @@ export const SidebarLayout: React.FC<SidebarLayoutProps> = ({
 }) => {
   const [mobileOpen, setMobileOpen] = useState(false);
 
-  const currentItem = NAV_ITEMS.find((i) => i.id === activeSection) || NAV_ITEMS[0];
+  const visibleItems = NAV_ITEMS.filter((item) => {
+    if (item.id === 'admin') {
+      return user.role === 'super_admin';
+    }
+    if (user.role === 'super_admin' || user.allowed_sections === null) {
+      return true;
+    }
+    return user.allowed_sections.includes(item.id);
+  });
+
+  const currentItem = visibleItems.find((i) => i.id === activeSection) || visibleItems[0] || NAV_ITEMS[0];
+  const canFindLeads = visibleItems.some((i) => i.id === 'find-leads');
+  const roleLabel =
+    user.role === 'super_admin' ? 'Super Admin' : user.role === 'admin' ? 'Admin' : 'Member';
 
   const handleNavClick = (id: NavSection) => {
     onNavigate(id);
@@ -68,7 +83,7 @@ export const SidebarLayout: React.FC<SidebarLayoutProps> = ({
 
   const renderNavList = () => (
     <nav aria-label="Primary navigation" className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
-      {NAV_ITEMS.map((item) => {
+      {visibleItems.map((item) => {
         const Icon = item.icon;
         const active = activeSection === item.id;
         return (
@@ -77,10 +92,10 @@ export const SidebarLayout: React.FC<SidebarLayoutProps> = ({
             type="button"
             onClick={() => handleNavClick(item.id)}
             aria-current={active ? 'page' : undefined}
-            className={`w-full flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors whitespace-nowrap ${
+            className={`w-full flex items-center gap-3 rounded-full px-3.5 py-2.5 text-sm font-medium transition-colors whitespace-nowrap ${
               active
-                ? 'bg-violet-600 text-white'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#14203A] hover:text-slate-900 dark:hover:text-white'
+                ? 'bg-[#e20001] text-white shadow-[0_4px_14px_rgba(226,0,1,0.2)]'
+                : 'text-[#4b5563] dark:text-slate-300 hover:bg-[#FFFDF0] dark:hover:bg-[#1a1820] hover:text-[#111827] dark:hover:text-white'
             }`}
           >
             <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-white' : 'text-slate-400 dark:text-slate-400'}`} />
@@ -92,7 +107,7 @@ export const SidebarLayout: React.FC<SidebarLayoutProps> = ({
   );
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-[#070D1B] text-slate-900 dark:text-slate-100">
+    <div className="min-h-screen flex flex-col bg-white dark:bg-[#09090b] text-[#111827] dark:text-slate-100">
       {/* Required Google Maps Platform Demo Key Quota Banner */}
       {mapsQuotaExceeded && (
         <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
@@ -113,31 +128,37 @@ export const SidebarLayout: React.FC<SidebarLayoutProps> = ({
 
       <div className="flex flex-1 min-h-0">
         {/* Desktop Sidebar */}
-        <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 border-r border-slate-200 dark:border-[#1B2742] bg-white dark:bg-[#0B1224]">
-          <div className="h-14 flex items-center gap-2.5 px-5 border-b border-slate-200 dark:border-[#1B2742] shrink-0">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-violet-600 text-white shrink-0">
-              <Compass className="h-4 w-4" />
-            </div>
-            <span className="text-base font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap">
-              LeadPilot AI
-            </span>
+        <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 border-r border-black/6 dark:border-[#24222a] bg-white dark:bg-[#0f0f13]">
+          <div className="h-16 flex items-center px-4 border-b border-black/6 dark:border-[#24222a] shrink-0">
+            <BrandLogo size="sm" subtitle="LeadPilot AI" />
           </div>
 
           {renderNavList()}
 
-          <div className="border-t border-slate-200 dark:border-[#1B2742] p-3 shrink-0">
-            <div className="px-2 py-1.5">
-              <p className="text-sm font-medium text-slate-900 dark:text-white truncate">
-                {user.full_name}
-              </p>
-              <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+          <div className="border-t border-black/6 dark:border-[#24222a] p-3 shrink-0">
+            <div className="glm-cream-card rounded-xl border px-3 py-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-sm font-semibold text-[#111827] dark:text-white truncate">
+                  {user.full_name}
+                </p>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold shrink-0 ${
+                    user.role === 'super_admin'
+                      ? 'bg-[#e20001] text-white'
+                      : 'bg-[#e20001]/12 text-[#a30000] dark:text-brand-300'
+                  }`}
+                >
+                  {roleLabel}
+                </span>
+              </div>
+              <p className="text-xs text-[#6b7280] dark:text-slate-400 truncate mt-0.5">
                 {user.company_name || user.email}
               </p>
             </div>
             <button
               type="button"
               onClick={onLogout}
-              className="mt-2 w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#14203A] hover:text-slate-900 dark:hover:text-white transition-colors"
+              className="mt-2 w-full flex items-center gap-2 rounded-full px-3 py-2 text-xs font-semibold text-[#4b5563] dark:text-slate-300 hover:bg-[#FFFDF0] dark:hover:bg-[#1a1820] hover:text-[#e20001] dark:hover:text-white transition-colors"
             >
               <LogOut className="h-3.5 w-3.5" />
               <span>Sign Out</span>
@@ -149,41 +170,34 @@ export const SidebarLayout: React.FC<SidebarLayoutProps> = ({
         {mobileOpen && (
           <div className="fixed inset-0 z-50 lg:hidden flex">
             <div
-              className="fixed inset-0 bg-slate-950/70"
+              className="fixed inset-0 bg-black/60 backdrop-blur-xs"
               onClick={() => setMobileOpen(false)}
               aria-hidden="true"
             />
-            <aside className="relative z-10 flex w-72 max-w-[85vw] flex-col bg-white dark:bg-[#0B1224] border-r border-slate-200 dark:border-[#1B2742]">
-              <div className="h-14 flex items-center justify-between px-4 border-b border-slate-200 dark:border-[#1B2742]">
-                <div className="flex items-center gap-2">
-                  <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-violet-600 text-white">
-                    <Compass className="h-4 w-4" />
-                  </div>
-                  <span className="text-base font-bold text-slate-900 dark:text-white">
-                    LeadPilot AI
-                  </span>
-                </div>
+            <aside className="relative z-10 flex w-72 max-w-[85vw] flex-col bg-white dark:bg-[#0f0f13] border-r border-black/6 dark:border-[#24222a]">
+              <div className="h-16 flex items-center justify-between px-4 border-b border-black/6 dark:border-[#24222a]">
+                <BrandLogo size="sm" subtitle="LeadPilot AI" />
                 <button
                   type="button"
                   onClick={() => setMobileOpen(false)}
                   aria-label="Close navigation menu"
-                  className="p-2 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-[#14203A]"
+                  className="p-2 rounded-full text-slate-500 hover:bg-[#FFFDF0] dark:hover:bg-[#1a1820]"
                 >
                   <X className="h-5 w-5" />
                 </button>
               </div>
               {renderNavList()}
-              <div className="border-t border-slate-200 dark:border-[#1B2742] p-4">
-                <p className="text-sm font-medium text-slate-900 dark:text-white truncate">
+              <div className="border-t border-black/6 dark:border-[#24222a] p-4">
+                <p className="text-sm font-semibold text-[#111827] dark:text-white truncate">
                   {user.full_name}
                 </p>
-                <p className="text-xs text-slate-500 dark:text-slate-400 truncate mb-2">
+                <p className="text-xs text-[#6b7280] dark:text-slate-400 truncate mb-2">
                   {user.email}
                 </p>
                 <button
                   type="button"
                   onClick={onLogout}
-                  className="w-full flex items-center gap-2 rounded-lg border border-slate-200 dark:border-[#1E2C4A] px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200"
+                  className="w-full flex items-center justify-center gap-2 rounded-full border border-black/10 dark:border-[#2a2832] px-3 py-2 text-xs font-semibold text-[#111827] dark:text-slate-200 hover:bg-[#FFFDF0]"
                 >
                   <LogOut className="h-3.5 w-3.5" />
                   Sign Out
@@ -195,22 +209,22 @@ export const SidebarLayout: React.FC<SidebarLayoutProps> = ({
 
         {/* Main Content Viewport */}
         <div className="flex-1 flex flex-col lg:pl-64 min-w-0">
-          <header className="sticky top-0 z-30 h-14 flex items-center justify-between gap-4 px-4 sm:px-6 border-b border-slate-200 dark:border-[#1B2742] bg-white/95 dark:bg-[#0B1224]/95 backdrop-blur-xs">
+          <header className="sticky top-0 z-30 h-16 flex items-center justify-between gap-4 px-4 sm:px-6 border-b border-black/6 dark:border-[#24222a] bg-white/95 dark:bg-[#0f0f13]/95 backdrop-blur-md">
             <div className="flex items-center gap-3 min-w-0">
               <button
                 type="button"
                 onClick={() => setMobileOpen(true)}
                 aria-label="Open navigation menu"
-                className="lg:hidden p-2 -ml-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#14203A]"
+                className="lg:hidden p-2 -ml-2 rounded-full text-[#374151] dark:text-slate-300 hover:bg-[#FFFDF0] dark:hover:bg-[#1a1820]"
               >
                 <Menu className="h-5 w-5" />
               </button>
               <div className="flex items-center gap-2 text-sm min-w-0">
-                <span className="hidden sm:inline text-slate-400 dark:text-slate-500 whitespace-nowrap">
-                  LeadPilot AI
+                <span className="hidden sm:inline text-[#6b7280] dark:text-slate-400 whitespace-nowrap font-medium">
+                  Global Logic Media
                 </span>
                 <span className="hidden sm:inline text-slate-300 dark:text-slate-600">/</span>
-                <h1 className="font-semibold text-slate-900 dark:text-white truncate">
+                <h1 className="font-display font-bold text-[#111827] dark:text-white truncate">
                   {currentItem.label}
                 </h1>
               </div>
@@ -221,19 +235,21 @@ export const SidebarLayout: React.FC<SidebarLayoutProps> = ({
                 type="button"
                 onClick={onToggleTheme}
                 aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#101A30] px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#172440] transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 rounded-full border border-black/10 dark:border-[#2a2832] bg-[#FFFDF0] dark:bg-[#18161d] px-3 py-1.5 text-xs font-semibold text-[#111827] dark:text-slate-200 hover:bg-[#FFF9E6] dark:hover:bg-[#22202a] transition-colors whitespace-nowrap"
               >
-                {theme === 'dark' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+                {theme === 'dark' ? <Sun className="h-3.5 w-3.5 text-[#fbbf24]" /> : <Moon className="h-3.5 w-3.5 text-[#e20001]" />}
                 <span className="hidden sm:inline">{theme === 'dark' ? 'Light' : 'Dark'}</span>
               </button>
 
-              <button
-                type="button"
-                onClick={() => onNavigate('find-leads')}
-                className="rounded-lg bg-violet-600 hover:bg-violet-700 px-3.5 py-1.5 text-xs font-semibold text-white transition-colors whitespace-nowrap"
-              >
-                Find Leads
-              </button>
+              {canFindLeads && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate('find-leads')}
+                  className="rounded-full bg-[#e20001] hover:bg-[#a30000] px-4 py-1.5 text-xs font-bold text-white shadow-[0_4px_12px_rgba(226,0,1,0.2)] transition-colors whitespace-nowrap"
+                >
+                  Find Leads
+                </button>
+              )}
             </div>
           </header>
 

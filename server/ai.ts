@@ -2,6 +2,15 @@ import { GoogleGenAI, Type } from '@google/genai';
 import type { WebsiteInspectionResult } from './enrichment';
 import type { AuditFinding, OutreachChannel, ProposalService } from '../src/types';
 
+const DEFAULT_GEMINI_MODEL = (process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim();
+const FALLBACK_GEMINI_MODELS = [
+  DEFAULT_GEMINI_MODEL,
+  'gemini-3.6-flash',
+  'gemini-3.7-flash',
+  'gemini-3.8-flash',
+  'gemini-3.1-flash-lite',
+].filter((m, idx, arr) => Boolean(m) && arr.indexOf(m) === idx);
+
 function getGeminiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
@@ -15,6 +24,35 @@ function getGeminiClient(): GoogleGenAI {
       },
     },
   });
+}
+
+async function generateWithFallback(
+  ai: GoogleGenAI,
+  contents: string,
+  config: Record<string, unknown>
+) {
+  let lastError: unknown;
+  for (const model of FALLBACK_GEMINI_MODELS) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        return await ai.models.generateContent({ model, contents, config });
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        const isNotFound = msg.includes('404') || msg.includes('no longer available') || msg.includes('NOT_FOUND');
+        if (!isNotFound || !lastError) {
+          lastError = err;
+        }
+        const isTransient = msg.includes('503') || msg.includes('UNAVAILABLE') || msg.includes('high demand');
+        if (isNotFound) break;
+        if (isTransient && attempt === 0) {
+          await new Promise((r) => setTimeout(r, 900));
+          continue;
+        }
+        break;
+      }
+    }
+  }
+  throw lastError;
 }
 
 export interface AuditRequestInput {
@@ -83,60 +121,56 @@ Verified Live Website Inspection Data:
 ${JSON.stringify(inspectionSummary, null, 2)}
 `;
 
-  const response = await ai.models.generateContent({
-    model: 'gemini-4-hydrogen',
-    contents: prompt,
-    config: {
-      systemInstruction:
-        'You produce strictly factual, evidence-grounded B2B marketing audits for digital agencies. Never fabricate engagement numbers, follower counts, or page speed scores that were not observed.',
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.ARRAY,
-        items: {
-          type: Type.OBJECT,
-          properties: {
-            audit_type: {
-              type: Type.STRING,
-              description: 'Must be one of: website, social, growth',
-            },
-            problem_title: { type: Type.STRING },
-            problem_description: { type: Type.STRING },
-            evidence: { type: Type.STRING },
-            evidence_url: { type: Type.STRING },
-            impact: { type: Type.STRING },
-            solution: { type: Type.STRING },
-            suggested_service: {
-              type: Type.STRING,
-              description:
-                'One of: Social Media Management, Instagram Management, SEO Services, Website Design, Content Marketing, Lead Generation, Paid Advertising, Complete Digital Marketing',
-            },
-            priority: {
-              type: Type.STRING,
-              description: 'Must be High, Medium, or Low',
-            },
-            confidence_score: {
-              type: Type.INTEGER,
-              description: 'Integer 0-100 reflecting evidence certainty',
-            },
-            verified: {
-              type: Type.BOOLEAN,
-              description: 'true if backed by live inspection data; false if platform access restricted',
-            },
+  const response = await generateWithFallback(ai, prompt, {
+    systemInstruction:
+      'You produce strictly factual, evidence-grounded B2B marketing audits for digital agencies. Never fabricate engagement numbers, follower counts, or page speed scores that were not observed.',
+    responseMimeType: 'application/json',
+    responseSchema: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          audit_type: {
+            type: Type.STRING,
+            description: 'Must be one of: website, social, growth',
           },
-          required: [
-            'audit_type',
-            'problem_title',
-            'problem_description',
-            'evidence',
-            'evidence_url',
-            'impact',
-            'solution',
-            'suggested_service',
-            'priority',
-            'confidence_score',
-            'verified',
-          ],
+          problem_title: { type: Type.STRING },
+          problem_description: { type: Type.STRING },
+          evidence: { type: Type.STRING },
+          evidence_url: { type: Type.STRING },
+          impact: { type: Type.STRING },
+          solution: { type: Type.STRING },
+          suggested_service: {
+            type: Type.STRING,
+            description:
+              'One of: Social Media Management, Instagram Management, SEO Services, Website Design, Content Marketing, Lead Generation, Paid Advertising, Complete Digital Marketing',
+          },
+          priority: {
+            type: Type.STRING,
+            description: 'Must be High, Medium, or Low',
+          },
+          confidence_score: {
+            type: Type.INTEGER,
+            description: 'Integer 0-100 reflecting evidence certainty',
+          },
+          verified: {
+            type: Type.BOOLEAN,
+            description: 'true if backed by live inspection data; false if platform access restricted',
+          },
         },
+        required: [
+          'audit_type',
+          'problem_title',
+          'problem_description',
+          'evidence',
+          'evidence_url',
+          'impact',
+          'solution',
+          'suggested_service',
+          'priority',
+          'confidence_score',
+          'verified',
+        ],
       },
     },
   });
@@ -212,21 +246,17 @@ Channel length & compliance rules:
 - Never claim guaranteed ROI or invent facts.
 `;
 
-  const response = await ai.models.generateContent({
-    model: 'gemini-4-hydrogen',
-    contents: prompt,
-    config: {
-      systemInstruction:
-        'You write thoughtful, high-reply-rate B2B outreach messages for digital marketing agencies. You never fabricate facts or owner names.',
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          subject: { type: Type.STRING },
-          message_body: { type: Type.STRING },
-        },
-        required: ['subject', 'message_body'],
+  const response = await generateWithFallback(ai, prompt, {
+    systemInstruction:
+      'You write thoughtful, high-reply-rate B2B outreach messages for digital marketing agencies. You never fabricate facts or owner names.',
+    responseMimeType: 'application/json',
+    responseSchema: {
+      type: Type.OBJECT,
+      properties: {
+        subject: { type: Type.STRING },
+        message_body: { type: Type.STRING },
       },
+      required: ['subject', 'message_body'],
     },
   });
 
@@ -280,24 +310,20 @@ Inputs:
 Return a compelling proposal_title, a 2-paragraph executive_summary tailored to this business, and clean bullet arrays for problems (3-4 items), solutions (3-4 items), and monthly deliverables (5-6 concrete items).
 `;
 
-  const response = await ai.models.generateContent({
-    model: 'gemini-4-hydrogen',
-    contents: prompt,
-    config: {
-      systemInstruction:
-        'You write clear, realistic, commercial B2B marketing proposals without hype or fake revenue guarantees.',
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          proposal_title: { type: Type.STRING },
-          executive_summary: { type: Type.STRING },
-          problems: { type: Type.ARRAY, items: { type: Type.STRING } },
-          solutions: { type: Type.ARRAY, items: { type: Type.STRING } },
-          deliverables: { type: Type.ARRAY, items: { type: Type.STRING } },
-        },
-        required: ['proposal_title', 'executive_summary', 'problems', 'solutions', 'deliverables'],
+  const response = await generateWithFallback(ai, prompt, {
+    systemInstruction:
+      'You write clear, realistic, commercial B2B marketing proposals without hype or fake revenue guarantees.',
+    responseMimeType: 'application/json',
+    responseSchema: {
+      type: Type.OBJECT,
+      properties: {
+        proposal_title: { type: Type.STRING },
+        executive_summary: { type: Type.STRING },
+        problems: { type: Type.ARRAY, items: { type: Type.STRING } },
+        solutions: { type: Type.ARRAY, items: { type: Type.STRING } },
+        deliverables: { type: Type.ARRAY, items: { type: Type.STRING } },
       },
+      required: ['proposal_title', 'executive_summary', 'problems', 'solutions', 'deliverables'],
     },
   });
 

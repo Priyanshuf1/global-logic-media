@@ -19,14 +19,14 @@ interface AnalyticsPageProps {
   theme: 'dark' | 'light';
 }
 
-const COLORS = ['#7C3AED', '#8B5CF6', '#38BDF8', '#10B981', '#F59E0B', '#EC4899'];
+const COLORS = ['#e20001', '#fbbf24', '#38BDF8', '#10B981', '#F59E0B', '#EC4899'];
 
 export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({ metrics, theme }) => {
   const axisColor = theme === 'dark' ? '#94A3B8' : '#64748B';
   const gridColor = theme === 'dark' ? '#1E293B' : '#E2E8F0';
   const tooltipStyle = {
-    backgroundColor: theme === 'dark' ? '#0D1528' : '#FFFFFF',
-    borderColor: theme === 'dark' ? '#1E2C4A' : '#E2E8F0',
+    backgroundColor: theme === 'dark' ? '#111115' : '#FFFFFF',
+    borderColor: theme === 'dark' ? '#2a2832' : '#E2E8F0',
     borderRadius: '8px',
     color: theme === 'dark' ? '#F8FAFC' : '#0F172A',
     fontSize: '12px',
@@ -50,7 +50,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({ metrics, theme }) 
 
       {/* Headline Rate Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="rounded-xl border border-slate-200 dark:border-[#1B2742] bg-white dark:bg-[#0D1528] p-4">
+        <div className="rounded-xl border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] p-4">
           <p className="text-xs text-slate-500 dark:text-slate-400">Outreach Reply Rate</p>
           <p className="mt-1.5 text-2xl font-bold text-slate-900 dark:text-white tabular-nums">
             {metrics?.rates.replyRate ?? 0}%
@@ -60,7 +60,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({ metrics, theme }) 
           </p>
         </div>
 
-        <div className="rounded-xl border border-slate-200 dark:border-[#1B2742] bg-white dark:bg-[#0D1528] p-4">
+        <div className="rounded-xl border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] p-4">
           <p className="text-xs text-slate-500 dark:text-slate-400">Lead-to-Client Conversion</p>
           <p className="mt-1.5 text-2xl font-bold text-slate-900 dark:text-white tabular-nums">
             {metrics?.rates.conversionRate ?? 0}%
@@ -70,7 +70,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({ metrics, theme }) 
           </p>
         </div>
 
-        <div className="rounded-xl border border-slate-200 dark:border-[#1B2742] bg-white dark:bg-[#0D1528] p-4">
+        <div className="rounded-xl border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] p-4">
           <p className="text-xs text-slate-500 dark:text-slate-400">Active Pipeline Value</p>
           <p className="mt-1.5 text-2xl font-bold text-slate-900 dark:text-white tabular-nums">
             {formatCurrency(totalPipelineValue)}
@@ -80,7 +80,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({ metrics, theme }) 
           </p>
         </div>
 
-        <div className="rounded-xl border border-slate-200 dark:border-[#1B2742] bg-white dark:bg-[#0D1528] p-4">
+        <div className="rounded-xl border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] p-4">
           <p className="text-xs text-slate-500 dark:text-slate-400">Closed-Won Revenue</p>
           <p className="mt-1.5 text-2xl font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
             {formatCurrency(kpis?.totalRevenue ?? 0)}
@@ -92,7 +92,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({ metrics, theme }) 
       </div>
 
       {/* Pipeline Value by Stage */}
-      <section className="rounded-xl border border-slate-200 dark:border-[#1B2742] bg-white dark:bg-[#0D1528] p-5">
+      <section className="rounded-xl border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] p-5">
         <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
           Lead Pipeline Distribution & Deal Value
         </h3>
@@ -113,8 +113,8 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({ metrics, theme }) 
                 tickLine={false}
               />
               <YAxis allowDecimals={false} tick={{ fill: axisColor, fontSize: 11 }} axisLine={false} tickLine={false} />
-              <Tooltip contentStyle={tooltipStyle} />
-              <Bar dataKey="count" name="Leads" fill="#7C3AED" radius={[5, 5, 0, 0]} maxBarSize={36} />
+              <Tooltip cursor={{ fill: theme === 'dark' ? 'rgba(255,255,255,0.04)' : 'rgba(226,0,1,0.06)' }} contentStyle={tooltipStyle} />
+              <Bar dataKey="count" name="Leads" fill="#e20001" radius={[5, 5, 0, 0]} maxBarSize={36} />
             </BarChart>
           </ResponsiveContainer>
         </div>
@@ -122,7 +122,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({ metrics, theme }) 
 
       {/* Country + Industry + Monthly Revenue */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        <section className="rounded-xl border border-slate-200 dark:border-[#1B2742] bg-white dark:bg-[#0D1528] p-5">
+        <section className="rounded-xl border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] p-5">
           <h3 className="text-sm font-semibold text-slate-900 dark:text-white mb-4">
             Regional Acquisition (UK · USA · UAE · India)
           </h3>
@@ -132,7 +132,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({ metrics, theme }) 
                 <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
                 <XAxis dataKey="country" tick={{ fill: axisColor, fontSize: 12 }} axisLine={false} tickLine={false} />
                 <YAxis allowDecimals={false} tick={{ fill: axisColor, fontSize: 12 }} axisLine={false} tickLine={false} />
-                <Tooltip contentStyle={tooltipStyle} />
+                <Tooltip cursor={{ fill: theme === 'dark' ? 'rgba(255,255,255,0.04)' : 'rgba(226,0,1,0.06)' }} contentStyle={tooltipStyle} />
                 <Bar dataKey="count" name="Leads" radius={[6, 6, 0, 0]} maxBarSize={44}>
                   {(metrics?.byCountry || []).map((_, idx) => (
                     <Cell key={idx} fill={COLORS[idx % COLORS.length]} />
@@ -143,7 +143,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({ metrics, theme }) 
           </div>
         </section>
 
-        <section className="rounded-xl border border-slate-200 dark:border-[#1B2742] bg-white dark:bg-[#0D1528] p-5">
+        <section className="rounded-xl border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] p-5">
           <h3 className="text-sm font-semibold text-slate-900 dark:text-white mb-4">
             Monthly Closed Revenue Trend
           </h3>

@@ -211,7 +211,7 @@ export const MeetingsPage: React.FC<MeetingsPageProps> = ({ leads, onMeetingsCha
           <button
             type="button"
             onClick={loadCalendar}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-white dark:bg-[#0D1528] px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
             Sync
@@ -239,10 +239,10 @@ export const MeetingsPage: React.FC<MeetingsPageProps> = ({ leads, onMeetingsCha
         {/* Schedule Form */}
         <form
           onSubmit={handleRequestCreate}
-          className="lg:col-span-5 rounded-xl border border-slate-200 dark:border-[#1B2742] bg-white dark:bg-[#0D1528] p-5 space-y-3.5 h-fit"
+          className="lg:col-span-5 rounded-xl border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] p-5 space-y-3.5 h-fit"
         >
           <div className="flex items-center gap-2">
-            <Plus className="h-4 w-4 text-violet-500" />
+            <Plus className="h-4 w-4 text-brand-500" />
             <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
               Schedule Prospect Meeting
             </h3>
@@ -255,7 +255,7 @@ export const MeetingsPage: React.FC<MeetingsPageProps> = ({ leads, onMeetingsCha
             <select
               value={leadId}
               onChange={(e) => handleSelectLead(e.target.value)}
-              className="w-full rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#091022] px-3 py-2 text-sm text-slate-900 dark:text-white"
+              className="w-full rounded-lg border border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#16151a] px-3 py-2 text-sm text-slate-900 dark:text-white"
             >
               <option value="">Standalone meeting</option>
               {leads.map((l) => (
@@ -276,7 +276,7 @@ export const MeetingsPage: React.FC<MeetingsPageProps> = ({ leads, onMeetingsCha
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="e.g. 15-Min Website & Social Audit Review"
-              className="w-full rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#091022] px-3 py-2 text-sm text-slate-900 dark:text-white"
+              className="w-full rounded-lg border border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#16151a] px-3 py-2 text-sm text-slate-900 dark:text-white"
             />
           </div>
 
@@ -289,7 +289,7 @@ export const MeetingsPage: React.FC<MeetingsPageProps> = ({ leads, onMeetingsCha
               value={attendeeEmail}
               onChange={(e) => setAttendeeEmail(e.target.value)}
               placeholder="prospect@business.co.uk"
-              className="w-full rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#091022] px-3 py-2 text-sm text-slate-900 dark:text-white"
+              className="w-full rounded-lg border border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#16151a] px-3 py-2 text-sm text-slate-900 dark:text-white"
             />
           </div>
 
@@ -303,7 +303,7 @@ export const MeetingsPage: React.FC<MeetingsPageProps> = ({ leads, onMeetingsCha
                 type="datetime-local"
                 value={startTime}
                 onChange={(e) => setStartTime(e.target.value)}
-                className="w-full rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#091022] px-2.5 py-2 text-xs text-slate-900 dark:text-white"
+                className="w-full rounded-lg border border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#16151a] px-2.5 py-2 text-xs text-slate-900 dark:text-white"
               />
             </div>
             <div>
@@ -315,7 +315,7 @@ export const MeetingsPage: React.FC<MeetingsPageProps> = ({ leads, onMeetingsCha
                 type="datetime-local"
                 value={endTime}
                 onChange={(e) => setEndTime(e.target.value)}
-                className="w-full rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#091022] px-2.5 py-2 text-xs text-slate-900 dark:text-white"
+                className="w-full rounded-lg border border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#16151a] px-2.5 py-2 text-xs text-slate-900 dark:text-white"
               />
             </div>
           </div>
@@ -329,7 +329,7 @@ export const MeetingsPage: React.FC<MeetingsPageProps> = ({ leads, onMeetingsCha
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="Key audit points to review during the call..."
-              className="w-full rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#091022] px-3 py-2 text-xs text-slate-900 dark:text-white"
+              className="w-full rounded-lg border border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#16151a] px-3 py-2 text-xs text-slate-900 dark:text-white"
             />
           </div>
 
@@ -339,7 +339,7 @@ export const MeetingsPage: React.FC<MeetingsPageProps> = ({ leads, onMeetingsCha
               checked={syncToGoogle}
               disabled={!connected}
               onChange={(e) => setSyncToGoogle(e.target.checked)}
-              className="rounded border-slate-300 text-violet-600"
+              className="rounded border-slate-300 text-brand-600"
             />
             <span>
               {connected
@@ -350,7 +350,7 @@ export const MeetingsPage: React.FC<MeetingsPageProps> = ({ leads, onMeetingsCha
 
           <button
             type="submit"
-            className="w-full rounded-lg bg-violet-600 hover:bg-violet-700 px-4 py-2.5 text-xs font-semibold text-white transition-colors"
+            className="w-full rounded-lg bg-brand-600 hover:bg-brand-700 px-4 py-2.5 text-xs font-semibold text-white transition-colors"
           >
             Review & Schedule Meeting
           </button>
@@ -358,7 +358,7 @@ export const MeetingsPage: React.FC<MeetingsPageProps> = ({ leads, onMeetingsCha
 
         {/* Right: CRM Meetings & Live Google Calendar Feed */}
         <div className="lg:col-span-7 space-y-5">
-          <section className="rounded-xl border border-slate-200 dark:border-[#1B2742] bg-white dark:bg-[#0D1528] p-5 space-y-3">
+          <section className="rounded-xl border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] p-5 space-y-3">
             <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
               Scheduled CRM Meetings ({localMeetings.length})
             </h3>
@@ -367,7 +367,7 @@ export const MeetingsPage: React.FC<MeetingsPageProps> = ({ leads, onMeetingsCha
                 No discovery calls booked yet. Use the form on the left to schedule a meeting and automatically advance the lead to Meeting Booked.
               </p>
             ) : (
-              <ul className="divide-y divide-slate-100 dark:divide-[#16213B] text-xs">
+              <ul className="divide-y divide-slate-100 dark:divide-[#1f1d26] text-xs">
                 {localMeetings.map((m) => (
                   <li key={m.id} className="py-3 flex items-start justify-between gap-3">
                     <div className="min-w-0 space-y-0.5">
@@ -390,7 +390,7 @@ export const MeetingsPage: React.FC<MeetingsPageProps> = ({ leads, onMeetingsCha
                           href={m.meeting_link}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 text-[11px] text-violet-600 dark:text-violet-400 hover:underline"
+                          className="inline-flex items-center gap-1 text-[11px] text-brand-600 dark:text-brand-400 hover:underline"
                         >
                           Open <ExternalLink className="h-3 w-3" />
                         </a>
@@ -410,10 +410,10 @@ export const MeetingsPage: React.FC<MeetingsPageProps> = ({ leads, onMeetingsCha
             )}
           </section>
 
-          <section className="rounded-xl border border-slate-200 dark:border-[#1B2742] bg-white dark:bg-[#0D1528] p-5 space-y-3">
+          <section className="rounded-xl border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] p-5 space-y-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <Calendar className="h-4 w-4 text-violet-500" />
+                <Calendar className="h-4 w-4 text-brand-500" />
                 <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
                   Upcoming Google Calendar Events
                 </h3>
@@ -436,7 +436,7 @@ export const MeetingsPage: React.FC<MeetingsPageProps> = ({ leads, onMeetingsCha
                 No upcoming events found on your primary Google Calendar.
               </p>
             ) : (
-              <ul className="divide-y divide-slate-100 dark:divide-[#16213B] text-xs">
+              <ul className="divide-y divide-slate-100 dark:divide-[#1f1d26] text-xs">
                 {googleEvents.map((ev) => (
                   <li key={ev.id} className="py-2.5 flex items-start justify-between gap-3">
                     <div className="min-w-0">
@@ -451,7 +451,7 @@ export const MeetingsPage: React.FC<MeetingsPageProps> = ({ leads, onMeetingsCha
                         href={ev.htmlLink}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-[11px] text-violet-600 dark:text-violet-400 hover:underline shrink-0"
+                        className="inline-flex items-center gap-1 text-[11px] text-brand-600 dark:text-brand-400 hover:underline shrink-0"
                       >
                         Calendar <ExternalLink className="h-3 w-3" />
                       </a>

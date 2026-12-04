@@ -300,7 +300,7 @@ export async function inspectPublicWebsite(rawUrl: string): Promise<WebsiteInspe
       const psiUrl = `https://www.googleapis.com/pagespeedonline/v5/runPagespeed?url=${encodeURIComponent(
         homeRes.finalUrl
       )}&strategy=mobile&key=${encodeURIComponent(psiKey)}`;
-      const psiRes = await fetch(psiUrl, { signal: AbortSignal.timeout(8000) });
+      const psiRes = await fetch(psiUrl, { signal: AbortSignal.timeout(15000) });
       if (psiRes.ok) {
         const psiData = (await psiRes.json()) as {
           lighthouseResult?: { categories?: { performance?: { score?: number } } };

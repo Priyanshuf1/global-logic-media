@@ -151,7 +151,7 @@ export const MyLeadsPage: React.FC<MyLeadsPageProps> = ({
             type="button"
             disabled={exportTarget.length === 0}
             onClick={() => exportLeadsCsv(exportTarget, 'leadpilot-my-leads.csv')}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-white dark:bg-[#0D1528] px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#14203A] disabled:opacity-40"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#1f1d26] disabled:opacity-40"
           >
             <Download className="h-3.5 w-3.5" />
             Export CSV {selectedIds.size > 0 ? `(${selectedIds.size})` : ''}
@@ -160,7 +160,7 @@ export const MyLeadsPage: React.FC<MyLeadsPageProps> = ({
             type="button"
             disabled={exportTarget.length === 0}
             onClick={() => exportLeadsExcel(exportTarget, 'leadpilot-my-leads.xlsx')}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-white dark:bg-[#0D1528] px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#14203A] disabled:opacity-40"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#1f1d26] disabled:opacity-40"
           >
             <FileSpreadsheet className="h-3.5 w-3.5" />
             Export Excel
@@ -169,7 +169,7 @@ export const MyLeadsPage: React.FC<MyLeadsPageProps> = ({
       </div>
 
       {/* Filters Bar */}
-      <div className="rounded-xl border border-slate-200 dark:border-[#1B2742] bg-white dark:bg-[#0D1528] p-4 flex flex-col lg:flex-row gap-3">
+      <div className="rounded-xl border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] p-4 flex flex-col lg:flex-row gap-3">
         <div className="relative flex-1 min-w-0">
           <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
@@ -177,7 +177,7 @@ export const MyLeadsPage: React.FC<MyLeadsPageProps> = ({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Filter by business name, category, city, email, or website..."
-            className="w-full rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#091022] pl-9 pr-3 py-2 text-xs text-slate-900 dark:text-white"
+            className="w-full rounded-lg border border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#16151a] pl-9 pr-3 py-2 text-xs text-slate-900 dark:text-white"
           />
         </div>
         <div className="flex flex-wrap gap-2">
@@ -185,7 +185,7 @@ export const MyLeadsPage: React.FC<MyLeadsPageProps> = ({
             value={countryFilter}
             onChange={(e) => setCountryFilter(e.target.value as 'ALL' | SupportedCountry)}
             aria-label="Filter by country"
-            className="rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#091022] px-3 py-2 text-xs text-slate-900 dark:text-white"
+            className="rounded-lg border border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#16151a] px-3 py-2 text-xs text-slate-900 dark:text-white"
           >
             <option value="ALL">All Countries</option>
             {SUPPORTED_COUNTRIES.map((c) => (
@@ -198,7 +198,7 @@ export const MyLeadsPage: React.FC<MyLeadsPageProps> = ({
             value={stageFilter}
             onChange={(e) => setStageFilter(e.target.value as 'ALL' | PipelineStage)}
             aria-label="Filter by pipeline stage"
-            className="rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#091022] px-3 py-2 text-xs text-slate-900 dark:text-white"
+            className="rounded-lg border border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#16151a] px-3 py-2 text-xs text-slate-900 dark:text-white"
           >
             <option value="ALL">All Stages</option>
             {PIPELINE_STAGES.map((st) => (
@@ -211,7 +211,7 @@ export const MyLeadsPage: React.FC<MyLeadsPageProps> = ({
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
             aria-label="Sort leads"
-            className="rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#091022] px-3 py-2 text-xs text-slate-900 dark:text-white"
+            className="rounded-lg border border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#16151a] px-3 py-2 text-xs text-slate-900 dark:text-white"
           >
             <option value="score_desc">Highest Lead Score</option>
             <option value="newest">Most Recently Added</option>
@@ -222,13 +222,13 @@ export const MyLeadsPage: React.FC<MyLeadsPageProps> = ({
       </div>
 
       {feedback && (
-        <div className="rounded-lg border border-violet-500/30 bg-violet-500/10 px-4 py-2.5 text-xs text-violet-800 dark:text-violet-300">
+        <div className="rounded-lg border border-brand-500/30 bg-brand-500/10 px-4 py-2.5 text-xs text-brand-800 dark:text-brand-300">
           {feedback}
         </div>
       )}
 
       {/* Leads Table */}
-      <div className="rounded-xl border border-slate-200 dark:border-[#1B2742] bg-white dark:bg-[#0D1528] overflow-hidden">
+      <div className="rounded-xl border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] overflow-hidden">
         {filtered.length === 0 ? (
           <div className="px-6 py-12 text-center text-xs text-slate-500 dark:text-slate-400">
             No matching leads found. Adjust your filters or discover businesses in Find Leads.
@@ -237,14 +237,14 @@ export const MyLeadsPage: React.FC<MyLeadsPageProps> = ({
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead>
-                <tr className="border-b border-slate-200 dark:border-[#1B2742] bg-slate-50/70 dark:bg-[#0A1122] text-slate-500 dark:text-slate-400">
+                <tr className="border-b border-slate-200 dark:border-[#2a2832] bg-slate-50/70 dark:bg-[#0f0f13] text-slate-500 dark:text-slate-400">
                   <th className="py-3 pl-4 pr-2 w-8">
                     <input
                       type="checkbox"
                       aria-label="Select all visible leads"
                       checked={filtered.length > 0 && filtered.every((l) => selectedIds.has(l.id))}
                       onChange={toggleSelectAll}
-                      className="rounded border-slate-300 text-violet-600"
+                      className="rounded border-slate-300 text-brand-600"
                     />
                   </th>
                   <th className="py-3 px-3 font-medium">Business</th>
@@ -255,14 +255,14 @@ export const MyLeadsPage: React.FC<MyLeadsPageProps> = ({
                   <th className="py-3 pl-3 pr-4 font-medium text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-[#16213B]">
+              <tbody className="divide-y divide-slate-100 dark:divide-[#1f1d26]">
                 {filtered.map((lead) => {
                   const webHref = safeHref(lead.website);
                   const tier = getScoreTier(lead.lead_score);
                   return (
                     <tr
                       key={lead.id}
-                      className="hover:bg-slate-50 dark:hover:bg-[#111B33] transition-colors"
+                      className="hover:bg-slate-50 dark:hover:bg-[#18161d] transition-colors"
                     >
                       <td className="py-3 pl-4 pr-2 align-top">
                         <input
@@ -270,14 +270,14 @@ export const MyLeadsPage: React.FC<MyLeadsPageProps> = ({
                           checked={selectedIds.has(lead.id)}
                           onChange={() => toggleSelect(lead.id)}
                           aria-label={`Select ${lead.business_name}`}
-                          className="rounded border-slate-300 text-violet-600"
+                          className="rounded border-slate-300 text-brand-600"
                         />
                       </td>
                       <td
                         onClick={() => onOpenLead(lead.id)}
                         className="py-3 px-3 align-top cursor-pointer max-w-[220px]"
                       >
-                        <p className="font-semibold text-slate-900 dark:text-white hover:text-violet-600 dark:hover:text-violet-400 truncate">
+                        <p className="font-semibold text-slate-900 dark:text-white hover:text-brand-600 dark:hover:text-brand-400 truncate">
                           {lead.business_name}
                         </p>
                         <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
@@ -298,7 +298,7 @@ export const MyLeadsPage: React.FC<MyLeadsPageProps> = ({
                             href={webHref}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 text-[11px] text-violet-600 dark:text-violet-400 hover:underline truncate max-w-full"
+                            className="inline-flex items-center gap-1 text-[11px] text-brand-600 dark:text-brand-400 hover:underline truncate max-w-full"
                           >
                             <Globe className="h-3 w-3 shrink-0" />
                             <span className="truncate">{lead.website.replace(/^https?:\/\//, '')}</span>
@@ -318,7 +318,7 @@ export const MyLeadsPage: React.FC<MyLeadsPageProps> = ({
                             tier === 'High Priority'
                               ? 'text-emerald-600 dark:text-emerald-400'
                               : tier === 'Medium Priority'
-                              ? 'text-violet-600 dark:text-violet-400'
+                              ? 'text-brand-600 dark:text-brand-400'
                               : 'text-slate-500 dark:text-slate-400'
                           }`}
                         >
@@ -348,7 +348,7 @@ export const MyLeadsPage: React.FC<MyLeadsPageProps> = ({
                           <button
                             type="button"
                             onClick={() => onOpenLead(lead.id)}
-                            className="rounded-lg border border-slate-200 dark:border-[#1E2C4A] px-2.5 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#172440]"
+                            className="rounded-lg border border-slate-200 dark:border-[#2a2832] px-2.5 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1f1d26]"
                           >
                             Inspect
                           </button>
@@ -357,7 +357,7 @@ export const MyLeadsPage: React.FC<MyLeadsPageProps> = ({
                             onClick={() => handleQuickEnrich(lead)}
                             disabled={enrichingId === lead.id}
                             title="Enrich public website contacts"
-                            className="rounded-lg border border-slate-200 dark:border-[#1E2C4A] p-1.5 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#172440] disabled:opacity-40"
+                            className="rounded-lg border border-slate-200 dark:border-[#2a2832] p-1.5 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#1f1d26] disabled:opacity-40"
                           >
                             <RefreshCw className={`h-3.5 w-3.5 ${enrichingId === lead.id ? 'animate-spin' : ''}`} />
                           </button>
@@ -365,7 +365,7 @@ export const MyLeadsPage: React.FC<MyLeadsPageProps> = ({
                             type="button"
                             onClick={() => onRunAudit(lead)}
                             title="Run AI Business Audit"
-                            className="rounded-lg border border-slate-200 dark:border-[#1E2C4A] p-1.5 text-violet-600 dark:text-violet-400 hover:bg-violet-500/10"
+                            className="rounded-lg border border-slate-200 dark:border-[#2a2832] p-1.5 text-brand-600 dark:text-brand-400 hover:bg-brand-500/10"
                           >
                             <Sparkles className="h-3.5 w-3.5" />
                           </button>
@@ -373,7 +373,7 @@ export const MyLeadsPage: React.FC<MyLeadsPageProps> = ({
                             type="button"
                             onClick={() => onDraftOutreach(lead)}
                             title="Draft AI Outreach"
-                            className="rounded-lg border border-slate-200 dark:border-[#1E2C4A] p-1.5 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#172440]"
+                            className="rounded-lg border border-slate-200 dark:border-[#2a2832] p-1.5 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#1f1d26]"
                           >
                             <MessageSquare className="h-3.5 w-3.5" />
                           </button>
@@ -381,7 +381,7 @@ export const MyLeadsPage: React.FC<MyLeadsPageProps> = ({
                             type="button"
                             onClick={() => setDeleteTarget(lead)}
                             title="Delete lead"
-                            className="rounded-lg border border-slate-200 dark:border-[#1E2C4A] p-1.5 text-slate-400 hover:text-red-500 hover:border-red-500/30"
+                            className="rounded-lg border border-slate-200 dark:border-[#2a2832] p-1.5 text-slate-400 hover:text-red-500 hover:border-red-500/30"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>

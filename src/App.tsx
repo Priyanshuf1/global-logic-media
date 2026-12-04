@@ -22,9 +22,10 @@ import { ProposalGeneratorPage } from './pages/ProposalGeneratorPage';
 import { AnalyticsPage } from './pages/AnalyticsPage';
 import { IntegrationsPage } from './pages/IntegrationsPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { AccessControlPage } from './pages/AccessControlPage';
 
 export default function App() {
-  const [theme, setTheme] = useState<'dark' | 'light'>('dark');
+  const [theme, setTheme] = useState<'dark' | 'light'>('light');
   const [user, setUser] = useState<UserProfile | null>(null);
   const [booting, setBooting] = useState(true);
   const [activeSection, setActiveSection] = useState<NavSection>('overview');
@@ -51,22 +52,23 @@ export default function App() {
     return () => window.removeEventListener('gmp-quota-exceeded', onQuota);
   }, []);
 
-  // Optional ?autostart=1 shortcut opens the isolated sample agency workspace for rapid testing
+  // Member-only mode: no unauthenticated ?autostart=1 bypass
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    if (params.get('autostart') === '1') {
-      apiRequest<{ token: string; user: UserProfile }>('/api/auth/demo', { method: 'POST' })
-        .then((res) => {
-          setSessionToken(res.token);
-          setUser(res.user);
-        })
-        .catch(() => {
-          // fall back to auth screen
-        })
-        .finally(() => setBooting(false));
-    } else {
-      setBooting(false);
-    }
+    setBooting(false);
+  }, []);
+
+  // Immediately clear UI state if session expires or is revoked server-side
+  useEffect(() => {
+    const onAuthInvalidated = () => {
+      void signOutGoogle();
+      setSessionToken(null);
+      setUser(null);
+      setMetrics(null);
+      setLeads([]);
+      setDrawerLeadId(null);
+    };
+    window.addEventListener('leadpilot-auth-invalidated', onAuthInvalidated);
+    return () => window.removeEventListener('leadpilot-auth-invalidated', onAuthInvalidated);
   }, []);
 
   const refreshWorkspace = useCallback(async () => {
@@ -94,7 +96,16 @@ export default function App() {
 
   const handleAuthenticated = (authedUser: UserProfile) => {
     setUser(authedUser);
-    setActiveSection('overview');
+    if (
+      authedUser.role !== 'super_admin' &&
+      Array.isArray(authedUser.allowed_sections) &&
+      authedUser.allowed_sections.length > 0 &&
+      !authedUser.allowed_sections.includes('overview')
+    ) {
+      setActiveSection(authedUser.allowed_sections[0]);
+    } else {
+      setActiveSection('overview');
+    }
   };
 
   const handleLogout = async () => {
@@ -133,7 +144,7 @@ export default function App() {
 
   if (booting) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-[#070D1B] text-slate-600 dark:text-slate-300 text-sm">
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-[#09090b] text-slate-600 dark:text-slate-300 text-sm">
         Loading LeadPilot AI...
       </div>
     );
@@ -252,6 +263,10 @@ export default function App() {
             onToggleTheme={toggleTheme}
             onUserUpdated={setUser}
           />
+        )}
+
+        {activeSection === 'admin' && user.role === 'super_admin' && (
+          <AccessControlPage currentUser={user} />
         )}
       </SidebarLayout>
 

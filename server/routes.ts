@@ -1,16 +1,21 @@
+import crypto from 'node:crypto';
 import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
 import firebaseConfig from '../firebase-applet-config.json';
-import { db, ensureDemoWorkspace, logActivity, newId } from './db';
+import { db, ensureDbReady, logActivity, newId } from './db';
 import {
   createRateLimiter,
   encryptCredential,
   generateToken,
   hashPassword,
+  hashToken,
+  maskEmail,
+  requireSameOrigin,
   verifyPassword,
 } from './security';
 import { inspectPublicWebsite } from './enrichment';
 import { generateAiBusinessAudit, generateAiOutreach, generateAiProposal } from './ai';
+import { searchFreeOpenStreetMapPlaces } from './osmSearch';
 import {
   checkUkPecrCompliance,
   computeLeadScore,
@@ -19,11 +24,15 @@ import {
   validateEmailSyntax,
 } from '../src/utils/leadLogic';
 import type {
+  AccessStatus,
   Lead,
+  NavSection,
   PlaceSearchResult,
+  RegistrationMode,
   SubscriberType,
   SupportedCountry,
   UserProfile,
+  UserRole,
 } from '../src/types';
 
 interface AuthedRequest extends Request {
@@ -44,59 +53,222 @@ const COUNTRY_NAMES: Record<SupportedCountry, string> = {
   India: 'India',
 };
 
+const VALID_SECTIONS: NavSection[] = [
+  'overview',
+  'find-leads',
+  'my-leads',
+  'ai-audit',
+  'outreach',
+  'campaigns',
+  'crm',
+  'meetings',
+  'proposals',
+  'analytics',
+  'integrations',
+  'settings',
+];
+
+function normalizeRole(raw: unknown): UserRole {
+  if (raw === 'super_admin') return 'super_admin';
+  if (raw === 'admin' || raw === 'owner') return 'admin';
+  return 'member';
+}
+
+function normalizeAccessStatus(raw: unknown): AccessStatus {
+  if (raw === 'active' || raw === 'suspended') return raw;
+  return 'pending';
+}
+
+function parseAllowedSections(raw: unknown): NavSection[] | null {
+  if (raw === null || raw === undefined || raw === '') return null;
+  try {
+    const arr = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (!Array.isArray(arr)) return null;
+    const filtered = arr.filter((s): s is NavSection =>
+      VALID_SECTIONS.includes(s as NavSection)
+    );
+    return filtered;
+  } catch {
+    return null;
+  }
+}
+
 function sanitizeUser(row: Record<string, unknown>): UserProfile {
+  const role = normalizeRole(row.role);
   return {
     id: String(row.id),
     full_name: String(row.full_name || ''),
     email: String(row.email || ''),
     company_name: String(row.company_name || ''),
-    role: (row.role as UserProfile['role']) || 'owner',
+    role,
+    access_status: normalizeAccessStatus(row.access_status),
+    allowed_sections: role === 'super_admin' ? null : parseAllowedSections(row.allowed_sections),
     email_verified: Boolean(row.email_verified),
     auth_provider: (row.auth_provider as 'email' | 'google') || 'email',
     data_retention_days: Number(row.data_retention_days) || 365,
     default_country: (row.default_country as SupportedCountry) || 'UK',
+    last_login_at: row.last_login_at ? String(row.last_login_at) : undefined,
     created_at: String(row.created_at || ''),
   };
 }
 
-function createSession(userId: string): string {
+async function getRegistrationMode(): Promise<RegistrationMode> {
+  const row = (await db
+    .prepare(`SELECT value FROM app_settings WHERE key = 'registration_mode'`)
+    .get()) as { value: string } | undefined;
+  return row?.value === 'invite_only' ? 'invite_only' : 'approval_required';
+}
+
+function verifySetupKey(provided: string): boolean {
+  const expected = (process.env.ADMIN_BOOTSTRAP_KEY || '').trim();
+  if (!expected) return true;
+  const a = Buffer.from(provided.trim(), 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+async function checkAuthLockout(key: string): Promise<{ locked: boolean; retryAfterSeconds: number }> {
+  const row = (await db
+    .prepare(`SELECT failures, locked_until FROM auth_attempts WHERE key = ?`)
+    .get(key)) as { failures: number; locked_until: string } | undefined;
+  if (!row || !row.locked_until) {
+    return { locked: false, retryAfterSeconds: 0 };
+  }
+  const lockedUntilMs = Date.parse(row.locked_until);
+  if (Number.isFinite(lockedUntilMs) && lockedUntilMs > Date.now()) {
+    return {
+      locked: true,
+      retryAfterSeconds: Math.max(1, Math.ceil((lockedUntilMs - Date.now()) / 1000)),
+    };
+  }
+  return { locked: false, retryAfterSeconds: 0 };
+}
+
+async function recordAuthFailure(
+  key: string,
+  maxFailures: number,
+  lockDurationMs = 15 * 60 * 1000
+): Promise<{ locked: boolean; failures: number; retryAfterSeconds: number }> {
+  const row = (await db
+    .prepare(`SELECT failures, locked_until FROM auth_attempts WHERE key = ?`)
+    .get(key)) as { failures: number; locked_until: string } | undefined;
+
+  const prevExpired =
+    row?.locked_until && Date.parse(row.locked_until) <= Date.now();
+  const nextFailures = prevExpired ? 1 : Number(row?.failures || 0) + 1;
+  const shouldLock = nextFailures >= maxFailures;
+  const lockedUntil = shouldLock ? new Date(Date.now() + lockDurationMs).toISOString() : '';
+
+  await db
+    .prepare(
+      `INSERT INTO auth_attempts (key, failures, locked_until, updated_at)
+       VALUES (?, ?, ?, datetime('now'))
+       ON CONFLICT(key) DO UPDATE SET
+         failures = excluded.failures,
+         locked_until = excluded.locked_until,
+         updated_at = datetime('now')`
+    )
+    .run(key, nextFailures, lockedUntil);
+
+  return {
+    locked: shouldLock,
+    failures: nextFailures,
+    retryAfterSeconds: shouldLock ? Math.ceil(lockDurationMs / 1000) : 0,
+  };
+}
+
+async function clearAuthFailures(key: string): Promise<void> {
+  await db.prepare(`DELETE FROM auth_attempts WHERE key = ?`).run(key);
+}
+
+async function createSession(userId: string): Promise<string> {
   const token = generateToken(32);
-  const expiresAt = new Date(Date.now() + 1000 * 60 * 60 * 24 * 7).toISOString();
-  db.prepare(`INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)`).run(
-    token,
-    userId,
-    expiresAt
-  );
+  const tokenHash = hashToken(token);
+  const expiresAt = new Date(Date.now() + 1000 * 60 * 60 * 12).toISOString();
+  await db
+    .prepare(`INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)`)
+    .run(tokenHash, userId, expiresAt);
+  await db
+    .prepare(`UPDATE profiles SET last_login_at = datetime('now') WHERE id = ?`)
+    .run(userId);
   return token;
 }
 
-function requireAuth(req: AuthedRequest, res: Response, next: NextFunction) {
-  const header = req.headers.authorization || '';
-  if (!header.startsWith('Bearer ')) {
-    res.status(401).json({ error: 'Authentication required. Please sign in.' });
+async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction) {
+  try {
+    await ensureDbReady();
+    const header = req.headers.authorization || '';
+    if (!header.startsWith('Bearer ')) {
+      res.status(401).json({ error: 'Authentication required. Please sign in.' });
+      return;
+    }
+    const token = header.slice(7).trim();
+    if (!token) {
+      res.status(401).json({ error: 'Invalid session token.' });
+      return;
+    }
+
+    const tokenHash = hashToken(token);
+    const row = (await db
+      .prepare(
+        `SELECT p.* FROM sessions s
+         INNER JOIN profiles p ON p.id = s.user_id
+         WHERE s.token = ? AND s.expires_at > ?`
+      )
+      .get(tokenHash, new Date().toISOString())) as Record<string, unknown> | undefined;
+
+    if (!row) {
+      res.status(401).json({ error: 'Session expired or invalid. Please sign in again.' });
+      return;
+    }
+
+    const profile = sanitizeUser(row);
+    if (profile.access_status !== 'active') {
+      await db.prepare(`DELETE FROM sessions WHERE token = ?`).run(tokenHash);
+      res.status(403).json({
+        error:
+          profile.access_status === 'pending'
+            ? 'Your account is pending Super Admin approval.'
+            : 'Your workspace access has been suspended by the Super Admin.',
+      });
+      return;
+    }
+
+    req.userProfile = profile;
+    next();
+  } catch (err) {
+    next(err);
+  }
+}
+
+function requireSuperAdmin(req: AuthedRequest, res: Response, next: NextFunction) {
+  if (!req.userProfile || req.userProfile.role !== 'super_admin') {
+    res.status(403).json({ error: 'Super Admin privileges required.' });
     return;
   }
-  const token = header.slice(7).trim();
-  if (!token) {
-    res.status(401).json({ error: 'Invalid session token.' });
-    return;
-  }
-
-  const row = db
-    .prepare(
-      `SELECT p.* FROM sessions s
-       INNER JOIN profiles p ON p.id = s.user_id
-       WHERE s.token = ? AND s.expires_at > ?`
-    )
-    .get(token, new Date().toISOString()) as Record<string, unknown> | undefined;
-
-  if (!row) {
-    res.status(401).json({ error: 'Session expired or invalid. Please sign in again.' });
-    return;
-  }
-
-  req.userProfile = sanitizeUser(row);
   next();
+}
+
+function requireSection(section: NavSection) {
+  return (req: AuthedRequest, res: Response, next: NextFunction) => {
+    const user = req.userProfile;
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    if (user.role === 'super_admin' || user.allowed_sections === null) {
+      next();
+      return;
+    }
+    if (!user.allowed_sections.includes(section)) {
+      res.status(403).json({
+        error: `Access to "${section}" has been restricted by the Super Admin.`,
+      });
+      return;
+    }
+    next();
+  };
 }
 
 function getAppBaseUrl(req: Request): string {
@@ -111,6 +283,9 @@ function getAppBaseUrl(req: Request): string {
 export function createApiRouter() {
   const router = express.Router();
 
+  // Origin-boundary CSRF protection on all state-changing API requests
+  router.use(requireSameOrigin);
+
   // Structured API request logger (never logs Authorization / tokens)
   router.use((req, _res, next) => {
     console.log(`[LeadPilot API] ${req.method} ${req.path}`);
@@ -122,11 +297,124 @@ export function createApiRouter() {
   const searchLimiter = createRateLimiter(20, 60_000);
 
   // ==========================================
-  // 1. AUTHENTICATION & USER PROFILE
+  // 1. AUTHENTICATION, SUPER ADMIN BOOTSTRAP & ACCESS CONTROL
   // ==========================================
 
-  router.post('/auth/register', authLimiter, (req: Request, res: Response) => {
+  router.get('/auth/status', async (_req: Request, res: Response) => {
     try {
+      await ensureDbReady();
+      const saRow = (await db
+        .prepare(`SELECT COUNT(*) as c FROM profiles WHERE role = 'super_admin' AND access_status = 'active'`)
+        .get()) as { c: number } | undefined;
+      const registrationMode = await getRegistrationMode();
+      res.json({
+        needsSuperAdminSetup: Number(saRow?.c || 0) === 0,
+        registrationMode,
+        requiresSetupKey: Boolean((process.env.ADMIN_BOOTSTRAP_KEY || '').trim()),
+      });
+    } catch (err) {
+      console.error('Auth status error:', err);
+      res.status(500).json({ error: 'Unable to check authentication status.' });
+    }
+  });
+
+  // One-time Super Admin creation (permanently locks once one active Super Admin exists)
+  router.post('/auth/bootstrap-super-admin', authLimiter, async (req: Request, res: Response) => {
+    try {
+      await ensureDbReady();
+      const saRow = (await db
+        .prepare(`SELECT COUNT(*) as c FROM profiles WHERE role = 'super_admin' AND access_status = 'active'`)
+        .get()) as { c: number } | undefined;
+      if (Number(saRow?.c || 0) > 0) {
+        res.status(403).json({
+          error: 'A Super Admin account is already configured. Sign in or request access from the Super Admin.',
+        });
+        return;
+      }
+
+      const { full_name, email, password, company_name, setup_key, default_country } = req.body || {};
+      if (!verifySetupKey(String(setup_key || ''))) {
+        res.status(403).json({ error: 'Invalid Super Admin setup key.' });
+        return;
+      }
+
+      const cleanName = String(full_name || '').trim();
+      const cleanEmail = String(email || '').trim().toLowerCase();
+      const cleanPassword = String(password || '');
+      const cleanCompany = String(company_name || '').trim();
+
+      if (cleanName.length < 2) {
+        res.status(400).json({ error: 'Please enter your full name (at least 2 characters).' });
+        return;
+      }
+      if (!validateEmailSyntax(cleanEmail).valid) {
+        res.status(400).json({ error: 'Please enter a valid work email address.' });
+        return;
+      }
+      if (cleanPassword.length < 8 || cleanPassword.length > 128) {
+        res.status(400).json({ error: 'Password must be between 8 and 128 characters long.' });
+        return;
+      }
+
+      const country: SupportedCountry = ['UK', 'USA', 'UAE', 'India'].includes(default_country)
+        ? default_country
+        : 'UK';
+
+      const existing = (await db.prepare(`SELECT id FROM profiles WHERE email = ?`).get(cleanEmail)) as
+        | { id: string }
+        | undefined;
+      let userId = existing?.id || newId('usr');
+
+      if (existing) {
+        await db
+          .prepare(
+            `UPDATE profiles
+             SET full_name = ?, password_hash = ?, company_name = ?, role = 'super_admin',
+                 access_status = 'active', allowed_sections = NULL, email_verified = 1,
+                 approved_by = ?, approved_at = datetime('now'), default_country = ?
+             WHERE id = ?`
+          )
+          .run(cleanName, hashPassword(cleanPassword), cleanCompany, cleanEmail, country, userId);
+      } else {
+        await db
+          .prepare(
+            `INSERT INTO profiles (
+               id, full_name, email, password_hash, company_name, role, access_status,
+               allowed_sections, approved_by, approved_at, email_verified, auth_provider, default_country
+             ) VALUES (?, ?, ?, ?, ?, 'super_admin', 'active', NULL, ?, datetime('now'), 1, 'email', ?)`
+          )
+          .run(userId, cleanName, cleanEmail, hashPassword(cleanPassword), cleanCompany, cleanEmail, country);
+      }
+
+      const token = await createSession(userId);
+      const profile = (await db.prepare(`SELECT * FROM profiles WHERE id = ?`).get(userId)) as Record<
+        string,
+        unknown
+      >;
+      await logActivity(
+        userId,
+        null,
+        'super_admin_created',
+        `Super Admin account claimed by ${maskEmail(cleanEmail)}`
+      );
+      res.status(201).json({ token, user: sanitizeUser(profile) });
+    } catch (err) {
+      console.error('Bootstrap Super Admin error:', err);
+      res.status(500).json({ error: 'Failed to create Super Admin account.' });
+    }
+  });
+
+  router.post('/auth/register', authLimiter, async (req: Request, res: Response) => {
+    try {
+      await ensureDbReady();
+      const mode = await getRegistrationMode();
+      if (mode === 'invite_only') {
+        res.status(403).json({
+          error: 'Access is invite-only. Ask the Super Admin to create your member account.',
+        });
+        return;
+      }
+
       const { full_name, email, password, company_name, default_country } = req.body || {};
       const cleanName = String(full_name || '').trim();
       const cleanEmail = String(email || '').trim().toLowerCase();
@@ -141,12 +429,12 @@ export function createApiRouter() {
         res.status(400).json({ error: 'Please enter a valid business email address.' });
         return;
       }
-      if (cleanPassword.length < 8) {
-        res.status(400).json({ error: 'Password must be at least 8 characters long.' });
+      if (cleanPassword.length < 8 || cleanPassword.length > 128) {
+        res.status(400).json({ error: 'Password must be between 8 and 128 characters long.' });
         return;
       }
 
-      const exists = db.prepare(`SELECT id FROM profiles WHERE email = ?`).get(cleanEmail);
+      const exists = await db.prepare(`SELECT id FROM profiles WHERE email = ?`).get(cleanEmail);
       if (exists) {
         res.status(409).json({ error: 'An account with this email already exists. Please sign in.' });
         return;
@@ -157,19 +445,24 @@ export function createApiRouter() {
         ? default_country
         : 'UK';
 
-      db.prepare(
-        `INSERT INTO profiles (id, full_name, email, password_hash, company_name, role, email_verified, auth_provider, default_country)
-         VALUES (?, ?, ?, ?, ?, 'owner', 0, 'email', ?)`
-      ).run(userId, cleanName, cleanEmail, hashPassword(cleanPassword), cleanCompany, country);
+      await db
+        .prepare(
+          `INSERT INTO profiles (id, full_name, email, password_hash, company_name, role, access_status, email_verified, auth_provider, default_country)
+           VALUES (?, ?, ?, ?, ?, 'member', 'pending', 0, 'email', ?)`
+        )
+        .run(userId, cleanName, cleanEmail, hashPassword(cleanPassword), cleanCompany, country);
 
-      const token = createSession(userId);
-      const profile = db.prepare(`SELECT * FROM profiles WHERE id = ?`).get(userId) as Record<string, unknown>;
-      logActivity(userId, null, 'account_created', `Workspace created for ${cleanCompany || cleanName}`);
+      await logActivity(
+        userId,
+        null,
+        'access_requested',
+        `Member access requested by ${maskEmail(cleanEmail)}`
+      );
 
-      res.status(201).json({
-        token,
-        user: sanitizeUser(profile),
-        verificationNotice: 'Account created. You can verify your email anytime in Settings.',
+      res.status(202).json({
+        pendingApproval: true,
+        message:
+          'Access request submitted. The Super Admin must approve your account before you can sign in.',
       });
     } catch (err) {
       console.error('Register error:', err);
@@ -177,8 +470,9 @@ export function createApiRouter() {
     }
   });
 
-  router.post('/auth/login', authLimiter, (req: Request, res: Response) => {
+  router.post('/auth/login', authLimiter, async (req: Request, res: Response) => {
     try {
+      await ensureDbReady();
       const { email, password } = req.body || {};
       const cleanEmail = String(email || '').trim().toLowerCase();
       const cleanPassword = String(password || '');
@@ -187,27 +481,70 @@ export function createApiRouter() {
         res.status(400).json({ error: 'Email and password are required.' });
         return;
       }
-
-      const row = db.prepare(`SELECT * FROM profiles WHERE email = ?`).get(cleanEmail) as
-        | Record<string, unknown>
-        | undefined;
-
-      if (!row || !row.password_hash || !verifyPassword(cleanPassword, String(row.password_hash))) {
+      if (cleanPassword.length > 128) {
         res.status(401).json({ error: 'Invalid email or password.' });
         return;
       }
 
-      const token = createSession(String(row.id));
-      res.json({ token, user: sanitizeUser(row) });
+      const lockKey = `login:${cleanEmail}`;
+      const lockState = await checkAuthLockout(lockKey);
+      if (lockState.locked) {
+        res.setHeader('Retry-After', String(lockState.retryAfterSeconds));
+        res.status(429).json({
+          error: 'Too many failed login attempts. Please try again in 15 minutes.',
+        });
+        return;
+      }
+
+      const row = (await db.prepare(`SELECT * FROM profiles WHERE email = ?`).get(cleanEmail)) as
+        | Record<string, unknown>
+        | undefined;
+
+      if (!row || !row.password_hash || !verifyPassword(cleanPassword, String(row.password_hash))) {
+        const fail = await recordAuthFailure(lockKey, 10);
+        if (fail.locked) {
+          res.setHeader('Retry-After', String(fail.retryAfterSeconds));
+          res.status(429).json({
+            error: 'Too many failed login attempts. Account sign-in temporarily locked for 15 minutes.',
+          });
+          return;
+        }
+        res.status(401).json({ error: 'Invalid email or password.' });
+        return;
+      }
+
+      await clearAuthFailures(lockKey);
+
+      const status = normalizeAccessStatus(row.access_status);
+      if (status === 'pending') {
+        res.status(403).json({
+          error: 'Your account is pending Super Admin approval. You will be able to sign in once approved.',
+        });
+        return;
+      }
+      if (status === 'suspended') {
+        res.status(403).json({
+          error: 'Your workspace access has been suspended. Contact the Super Admin.',
+        });
+        return;
+      }
+
+      const token = await createSession(String(row.id));
+      const updatedRow = (await db.prepare(`SELECT * FROM profiles WHERE id = ?`).get(String(row.id))) as Record<
+        string,
+        unknown
+      >;
+      res.json({ token, user: sanitizeUser(updatedRow) });
     } catch (err) {
       console.error('Login error:', err);
       res.status(500).json({ error: 'Unable to sign in right now.' });
     }
   });
 
-  // Verify real Firebase Auth ID token from Google Sign-In
+  // Verify real Firebase Auth ID token from Google Sign-In (strictly gated by member approval)
   router.post('/auth/google', authLimiter, async (req: Request, res: Response) => {
     try {
+      await ensureDbReady();
       const { idToken } = req.body || {};
       if (!idToken || typeof idToken !== 'string') {
         res.status(400).json({ error: 'Missing Google sign-in token.' });
@@ -245,45 +582,80 @@ export function createApiRouter() {
       }
 
       const cleanEmail = fbUser.email.toLowerCase();
-      let row = db.prepare(`SELECT * FROM profiles WHERE email = ?`).get(cleanEmail) as
+      let row = (await db.prepare(`SELECT * FROM profiles WHERE email = ?`).get(cleanEmail)) as
         | Record<string, unknown>
         | undefined;
 
       if (!row) {
+        const mode = await getRegistrationMode();
+        if (mode === 'invite_only') {
+          res.status(403).json({
+            error: 'Access is invite-only. Ask the Super Admin to add your email before signing in with Google.',
+          });
+          return;
+        }
         const userId = newId('usr');
-        db.prepare(
-          `INSERT INTO profiles (id, full_name, email, company_name, role, email_verified, auth_provider, firebase_uid)
-           VALUES (?, ?, ?, '', 'owner', ?, 'google', ?)`
-        ).run(
+        await db
+          .prepare(
+            `INSERT INTO profiles (id, full_name, email, company_name, role, access_status, email_verified, auth_provider, firebase_uid)
+             VALUES (?, ?, ?, '', 'member', 'pending', ?, 'google', ?)`
+          )
+          .run(
+            userId,
+            fbUser.displayName || cleanEmail.split('@')[0],
+            cleanEmail,
+            fbUser.emailVerified ? 1 : 0,
+            fbUser.localId
+          );
+        await logActivity(
           userId,
-          fbUser.displayName || cleanEmail.split('@')[0],
-          cleanEmail,
-          fbUser.emailVerified ? 1 : 0,
-          fbUser.localId
+          null,
+          'google_access_requested',
+          `Google access requested by ${maskEmail(cleanEmail)}`
         );
-        row = db.prepare(`SELECT * FROM profiles WHERE id = ?`).get(userId) as Record<string, unknown>;
-        logActivity(userId, null, 'google_signin', 'Connected Google account');
-      } else {
-        db.prepare(
-          `UPDATE profiles SET firebase_uid = ?, email_verified = 1 WHERE id = ?`
-        ).run(fbUser.localId, String(row.id));
-        row = db.prepare(`SELECT * FROM profiles WHERE id = ?`).get(String(row.id)) as Record<string, unknown>;
+        res.status(403).json({
+          pendingApproval: true,
+          error:
+            'Google account recorded as an access request. Please wait for the Super Admin to approve your account.',
+        });
+        return;
       }
+
+      const status = normalizeAccessStatus(row.access_status);
+      if (status !== 'active') {
+        res.status(403).json({
+          error:
+            status === 'pending'
+              ? 'Your Google account is pending Super Admin approval.'
+              : 'Your workspace access has been suspended by the Super Admin.',
+        });
+        return;
+      }
+
+      await db
+        .prepare(`UPDATE profiles SET firebase_uid = ?, email_verified = 1 WHERE id = ?`)
+        .run(fbUser.localId, String(row.id));
 
       // Record Gmail & Calendar integration connection status for this user
       const uid = String(row.id);
       for (const provider of ['gmail', 'google_calendar'] as const) {
-        db.prepare(
-          `INSERT INTO integrations (id, user_id, provider, connection_status, account_label, last_checked_at)
-           VALUES (?, ?, ?, 'Connected', ?, datetime('now'))
-           ON CONFLICT(user_id, provider) DO UPDATE SET
-             connection_status = 'Connected',
-             account_label = excluded.account_label,
-             last_checked_at = datetime('now')`
-        ).run(newId('int'), uid, provider, cleanEmail);
+        await db
+          .prepare(
+            `INSERT INTO integrations (id, user_id, provider, connection_status, account_label, last_checked_at)
+             VALUES (?, ?, ?, 'Connected', ?, datetime('now'))
+             ON CONFLICT(user_id, provider) DO UPDATE SET
+               connection_status = 'Connected',
+               account_label = excluded.account_label,
+               last_checked_at = datetime('now')`
+          )
+          .run(newId('int'), uid, provider, cleanEmail);
       }
 
-      const token = createSession(uid);
+      const token = await createSession(uid);
+      row = (await db.prepare(`SELECT * FROM profiles WHERE id = ?`).get(uid)) as Record<
+        string,
+        unknown
+      >;
       res.json({ token, user: sanitizeUser(row) });
     } catch (err) {
       console.error('Google auth error:', err);
@@ -291,83 +663,109 @@ export function createApiRouter() {
     }
   });
 
-  // Dedicated isolated demo workspace login (seeded CRM sample data for immediate exploration)
-  router.post('/auth/demo', authLimiter, (_req: Request, res: Response) => {
-    try {
-      const userId = ensureDemoWorkspace();
-      const row = db.prepare(`SELECT * FROM profiles WHERE id = ?`).get(userId) as Record<string, unknown>;
-      const token = createSession(userId);
-      res.json({ token, user: sanitizeUser(row) });
-    } catch (err) {
-      console.error('Demo login error:', err);
-      res.status(500).json({ error: 'Failed to open sample workspace.' });
-    }
+  // Public demo workspace bypass is disabled in member-only mode
+  router.post('/auth/demo', authLimiter, async (_req: Request, res: Response) => {
+    res.status(403).json({
+      error: 'Public demo access is disabled. Please sign in with an approved member account.',
+    });
   });
 
-  router.post('/auth/logout', requireAuth, (req: AuthedRequest, res: Response) => {
+  router.post('/auth/logout', requireAuth, async (req: AuthedRequest, res: Response) => {
     const token = (req.headers.authorization || '').slice(7).trim();
-    db.prepare(`DELETE FROM sessions WHERE token = ?`).run(token);
+    await db.prepare(`DELETE FROM sessions WHERE token = ?`).run(hashToken(token));
     res.json({ ok: true });
   });
 
-  router.post('/auth/forgot-password', authLimiter, (req: Request, res: Response) => {
+  router.post('/auth/forgot-password', authLimiter, async (req: Request, res: Response) => {
+    await ensureDbReady();
     const cleanEmail = String(req.body?.email || '').trim().toLowerCase();
     if (!cleanEmail) {
       res.status(400).json({ error: 'Please enter your account email.' });
       return;
     }
-    const row = db.prepare(`SELECT id FROM profiles WHERE email = ?`).get(cleanEmail) as
+    const row = (await db.prepare(`SELECT id FROM profiles WHERE email = ?`).get(cleanEmail)) as
       | { id: string }
       | undefined;
-    let resetCode = '';
     if (row) {
-      resetCode = generateToken(6).toUpperCase();
+      const resetCode = generateToken(6).toUpperCase();
       const expiresAt = new Date(Date.now() + 1000 * 60 * 30).toISOString();
-      db.prepare(
-        `INSERT INTO password_resets (token, user_id, expires_at) VALUES (?, ?, ?)`
-      ).run(resetCode, row.id, expiresAt);
+      await db.prepare(`DELETE FROM password_resets WHERE user_id = ?`).run(row.id);
+      await db
+        .prepare(`INSERT INTO password_resets (token, user_id, expires_at) VALUES (?, ?, ?)`)
+        .run(hashToken(`reset:${cleanEmail}:${resetCode}`), row.id, expiresAt);
     }
     res.json({
       ok: true,
       message:
-        'If an account exists for that email, a 30-minute reset code has been generated.',
-      // In preview without an SMTP relay configured, return confirmation status
-      previewResetCode: process.env.NODE_ENV === 'production' ? undefined : resetCode || undefined,
+        'If an approved account exists for that email, contact your Super Admin for a temporary password reset.',
     });
   });
 
-  router.post('/auth/reset-password', authLimiter, (req: Request, res: Response) => {
-    const { code, newPassword } = req.body || {};
+  router.post('/auth/reset-password', authLimiter, async (req: Request, res: Response) => {
+    await ensureDbReady();
+    const { email, code, newPassword } = req.body || {};
+    const cleanEmail = String(email || '').trim().toLowerCase();
     const cleanCode = String(code || '').trim().toUpperCase();
     const cleanPw = String(newPassword || '');
-    if (!cleanCode || cleanPw.length < 8) {
-      res.status(400).json({ error: 'Valid reset code and password (8+ chars) are required.' });
+    if (!cleanEmail || !cleanCode || cleanPw.length < 8 || cleanPw.length > 128) {
+      res.status(400).json({ error: 'Email, valid reset code, and password (8-128 chars) are required.' });
       return;
     }
-    const row = db
-      .prepare(
-        `SELECT * FROM password_resets WHERE token = ? AND used = 0 AND expires_at > ?`
-      )
-      .get(cleanCode, new Date().toISOString()) as { token: string; user_id: string } | undefined;
+
+    const lockKey = `reset:${cleanEmail}`;
+    const lockState = await checkAuthLockout(lockKey);
+    if (lockState.locked) {
+      res.setHeader('Retry-After', String(lockState.retryAfterSeconds));
+      res.status(429).json({
+        error: 'Too many invalid reset attempts. Please try again after 15 minutes.',
+      });
+      return;
+    }
+
+    const userRow = (await db.prepare(`SELECT id FROM profiles WHERE email = ?`).get(cleanEmail)) as
+      | { id: string }
+      | undefined;
+    const tokenHash = hashToken(`reset:${cleanEmail}:${cleanCode}`);
+    const row = userRow
+      ? ((await db
+          .prepare(
+            `SELECT * FROM password_resets WHERE token = ? AND user_id = ? AND used = 0 AND expires_at > ?`
+          )
+          .get(tokenHash, userRow.id, new Date().toISOString())) as
+          | { token: string; user_id: string }
+          | undefined)
+      : undefined;
 
     if (!row) {
+      const fail = await recordAuthFailure(lockKey, 5);
+      if (fail.locked) {
+        if (userRow) {
+          await db.prepare(`DELETE FROM password_resets WHERE user_id = ?`).run(userRow.id);
+        }
+        res.setHeader('Retry-After', String(fail.retryAfterSeconds));
+        res.status(429).json({
+          error: 'Maximum reset attempts exceeded. Reset code invalidated for 15 minutes.',
+        });
+        return;
+      }
       res.status(400).json({ error: 'Reset code is invalid or expired.' });
       return;
     }
 
-    db.prepare(`UPDATE profiles SET password_hash = ? WHERE id = ?`).run(
-      hashPassword(cleanPw),
-      row.user_id
-    );
-    db.prepare(`UPDATE password_resets SET used = 1 WHERE token = ?`).run(row.token);
-    res.json({ ok: true, message: 'Password updated. You can now sign in.' });
+    await clearAuthFailures(lockKey);
+    await db
+      .prepare(`UPDATE profiles SET password_hash = ? WHERE id = ?`)
+      .run(hashPassword(cleanPw), row.user_id);
+    await db.prepare(`UPDATE password_resets SET used = 1 WHERE token = ?`).run(row.token);
+    await db.prepare(`DELETE FROM sessions WHERE user_id = ?`).run(row.user_id);
+    res.json({ ok: true, message: 'Password updated. All previous sessions signed out.' });
   });
 
-  router.post('/auth/verify-email', requireAuth, (req: AuthedRequest, res: Response) => {
-    db.prepare(`UPDATE profiles SET email_verified = 1 WHERE id = ?`).run(req.userProfile!.id);
-    const updated = db
+  router.post('/auth/verify-email', requireAuth, async (req: AuthedRequest, res: Response) => {
+    await db.prepare(`UPDATE profiles SET email_verified = 1 WHERE id = ?`).run(req.userProfile!.id);
+    const updated = (await db
       .prepare(`SELECT * FROM profiles WHERE id = ?`)
-      .get(req.userProfile!.id) as Record<string, unknown>;
+      .get(req.userProfile!.id)) as Record<string, unknown>;
     res.json({ user: sanitizeUser(updated) });
   });
 
@@ -375,26 +773,28 @@ export function createApiRouter() {
     res.json({ user: req.userProfile });
   });
 
-  router.patch('/auth/profile', requireAuth, (req: AuthedRequest, res: Response) => {
+  router.patch('/auth/profile', requireAuth, async (req: AuthedRequest, res: Response) => {
     const { full_name, company_name, data_retention_days, default_country } = req.body || {};
     const retention = Math.max(30, Math.min(1825, Number(data_retention_days) || 365));
     const country: SupportedCountry = ['UK', 'USA', 'UAE', 'India'].includes(default_country)
       ? default_country
       : req.userProfile!.default_country;
 
-    db.prepare(
-      `UPDATE profiles SET full_name = ?, company_name = ?, data_retention_days = ?, default_country = ? WHERE id = ?`
-    ).run(
-      String(full_name || req.userProfile!.full_name).trim().slice(0, 120),
-      String(company_name ?? req.userProfile!.company_name).trim().slice(0, 120),
-      retention,
-      country,
-      req.userProfile!.id
-    );
+    await db
+      .prepare(
+        `UPDATE profiles SET full_name = ?, company_name = ?, data_retention_days = ?, default_country = ? WHERE id = ?`
+      )
+      .run(
+        String(full_name || req.userProfile!.full_name).trim().slice(0, 120),
+        String(company_name ?? req.userProfile!.company_name).trim().slice(0, 120),
+        retention,
+        country,
+        req.userProfile!.id
+      );
 
-    const updated = db
+    const updated = (await db
       .prepare(`SELECT * FROM profiles WHERE id = ?`)
-      .get(req.userProfile!.id) as Record<string, unknown>;
+      .get(req.userProfile!.id)) as Record<string, unknown>;
     res.json({ user: sanitizeUser(updated) });
   });
 
@@ -402,11 +802,11 @@ export function createApiRouter() {
   // 2. DASHBOARD & ANALYTICS (100% FROM DB)
   // ==========================================
 
-  router.get('/dashboard', requireAuth, (req: AuthedRequest, res: Response) => {
+  router.get('/dashboard', requireAuth, async (req: AuthedRequest, res: Response) => {
     const uid = req.userProfile!.id;
-    const leads = db
+    const leads = (await db
       .prepare(`SELECT * FROM leads WHERE user_id = ? ORDER BY created_at DESC`)
-      .all(uid) as Lead[];
+      .all(uid)) as unknown as Lead[];
 
     const todayStr = new Date().toISOString().slice(0, 10);
     const totalLeads = leads.length;
@@ -425,15 +825,17 @@ export function createApiRouter() {
     ]);
     const leadsContacted = leads.filter((l) => contactedStatuses.has(l.lead_status)).length;
 
-    const repliedCampaignLeads = (
-      db
-        .prepare(
-          `SELECT COUNT(*) as c FROM campaign_leads cl
-           INNER JOIN campaigns c ON c.id = cl.campaign_id
-           WHERE c.user_id = ? AND cl.status = 'replied'`
-        )
-        .get(uid) as { c: number }
-    ).c;
+    const repliedCampaignLeads = Number(
+      (
+        (await db
+          .prepare(
+            `SELECT COUNT(*) as c FROM campaign_leads cl
+             INNER JOIN campaigns c ON c.id = cl.campaign_id
+             WHERE c.user_id = ? AND cl.status = 'replied'`
+          )
+          .get(uid)) as { c: number } | undefined
+      )?.c || 0
+    );
     const repliesReceived = Math.max(
       repliedCampaignLeads,
       leads.filter((l) =>
@@ -444,17 +846,21 @@ export function createApiRouter() {
     );
     const interestedProspects = leads.filter((l) => l.lead_status === 'Interested').length;
 
-    const meetingsCountDb = (
-      db.prepare(`SELECT COUNT(*) as c FROM meetings WHERE user_id = ?`).get(uid) as { c: number }
-    ).c;
+    const meetingsCountDb = Number(
+      (
+        (await db.prepare(`SELECT COUNT(*) as c FROM meetings WHERE user_id = ?`).get(uid)) as
+          | { c: number }
+          | undefined
+      )?.c || 0
+    );
     const meetingsBooked = Math.max(
       meetingsCountDb,
       leads.filter((l) => l.lead_status === 'Meeting Booked').length
     );
 
-    const proposals = db
+    const proposals = (await db
       .prepare(`SELECT * FROM proposals WHERE user_id = ? ORDER BY created_at DESC`)
-      .all(uid) as Array<Record<string, unknown>>;
+      .all(uid)) as Array<Record<string, unknown>>;
     const proposalsSent = proposals.filter((p) =>
       ['Sent', 'Accepted'].includes(String(p.status))
     ).length;
@@ -495,7 +901,7 @@ export function createApiRouter() {
     }));
 
     // Outreach performance by channel
-    const outreachRows = db
+    const outreachRows = (await db
       .prepare(
         `SELECT om.channel, om.approval_status, COUNT(*) as cnt
          FROM outreach_messages om
@@ -503,20 +909,20 @@ export function createApiRouter() {
          WHERE l.user_id = ?
          GROUP BY om.channel, om.approval_status`
       )
-      .all(uid) as Array<{ channel: string; approval_status: string; cnt: number }>;
+      .all(uid)) as Array<{ channel: string; approval_status: string; cnt: number }>;
 
     const outreachPerformance = ['Email', 'LinkedIn', 'Instagram', 'WhatsApp Business'].map(
       (channel) => {
         const rows = outreachRows.filter((r) => r.channel === channel);
         return {
           channel,
-          drafted: rows.filter((r) => r.approval_status === 'draft').reduce((s, r) => s + r.cnt, 0),
+          drafted: rows.filter((r) => r.approval_status === 'draft').reduce((s, r) => s + Number(r.cnt), 0),
           approved: rows
             .filter((r) => r.approval_status === 'approved')
-            .reduce((s, r) => s + r.cnt, 0),
+            .reduce((s, r) => s + Number(r.cnt), 0),
           sent: rows
             .filter((r) => r.approval_status === 'sent' || r.approval_status === 'manual_logged')
-            .reduce((s, r) => s + r.cnt, 0),
+            .reduce((s, r) => s + Number(r.cnt), 0),
         };
       }
     );
@@ -540,7 +946,7 @@ export function createApiRouter() {
     const conversionRate =
       totalLeads > 0 ? Math.round((convertedClients / totalLeads) * 100) : 0;
 
-    const recentActivities = db
+    const recentActivities = await db
       .prepare(
         `SELECT a.*, l.business_name FROM activities a
          LEFT JOIN leads l ON l.id = a.lead_id
@@ -554,7 +960,7 @@ export function createApiRouter() {
       .sort((a, b) => a.followup_date.localeCompare(b.followup_date))
       .slice(0, 6);
 
-    const campaignsRaw = db
+    const campaignsRaw = (await db
       .prepare(
         `SELECT c.*,
            (SELECT COUNT(*) FROM campaign_leads cl WHERE cl.campaign_id = c.id) as lead_count,
@@ -562,7 +968,7 @@ export function createApiRouter() {
            (SELECT COUNT(*) FROM campaign_leads cl WHERE cl.campaign_id = c.id AND cl.status IN ('active', 'completed', 'replied')) as sent_count
          FROM campaigns c WHERE c.user_id = ? ORDER BY c.created_at DESC`
       )
-      .all(uid) as Array<Record<string, unknown>>;
+      .all(uid)) as Array<Record<string, unknown>>;
 
     const campaigns = campaignsRaw.map((c) => ({
       ...c,
@@ -572,7 +978,7 @@ export function createApiRouter() {
       steps: JSON.parse(String(c.steps_json || '[]')),
     }));
 
-    const tasks = db
+    const tasks = await db
       .prepare(
         `SELECT t.*, l.business_name FROM tasks t
          LEFT JOIN leads l ON l.id = t.lead_id
@@ -615,18 +1021,9 @@ export function createApiRouter() {
   // 3. AI GOOGLE LEAD FINDER (PLACES API NEW)
   // ==========================================
 
-  router.post('/leads/search', requireAuth, searchLimiter, async (req: AuthedRequest, res: Response) => {
+  router.post('/leads/search', requireAuth, requireSection('find-leads'), searchLimiter, async (req: AuthedRequest, res: Response) => {
     try {
       const mapsKey = process.env.GOOGLE_MAPS_API_KEY || process.env.VITE_GOOGLE_MAPS_API_KEY;
-      if (!mapsKey) {
-        res.status(503).json({
-          needsConfiguration: true,
-          error:
-            'Google Maps API key is not configured on the server. Enable Google Maps Platform or configure GOOGLE_MAPS_API_KEY in Settings > Secrets to run live business searches.',
-          results: [],
-        });
-        return;
-      }
 
       const {
         country = 'UK',
@@ -652,6 +1049,41 @@ export function createApiRouter() {
         .filter(Boolean);
       const subjectPart = String(businessName || '').trim() || String(category || 'business').trim();
       const textQuery = `${subjectPart} in ${locationParts.join(', ')}`;
+
+      if (!mapsKey) {
+        const osmRes = await searchFreeOpenStreetMapPlaces({
+          country: validCountry,
+          stateRegion: String(stateRegion || '').trim(),
+          city: String(city || '').trim(),
+          postcode: String(postcode || '').trim(),
+          category: String(category || '').trim(),
+          businessName: String(businessName || '').trim(),
+          requireWebsite: Boolean(requireWebsite),
+          requirePhone: Boolean(requirePhone),
+          quantity: targetCount,
+        });
+
+        const existingLeads = (await db
+          .prepare(`SELECT google_place_id, website, business_name, city FROM leads WHERE user_id = ?`)
+          .all(req.userProfile!.id)) as unknown as Pick<
+          Lead,
+          'google_place_id' | 'website' | 'business_name' | 'city'
+        >[];
+
+        const { unique, duplicates } = deduplicateLeads(osmRes.results, existingLeads);
+        const combined = [...unique, ...duplicates.map((d) => d.candidate)];
+
+        res.json({
+          source: 'openstreetmap',
+          mapCenter: osmRes.center,
+          query: textQuery,
+          totalReturned: combined.length,
+          uniqueCount: unique.length,
+          duplicateCount: duplicates.length,
+          results: combined,
+        });
+        return;
+      }
 
       const fieldMask = [
         'places.id',
@@ -765,9 +1197,9 @@ export function createApiRouter() {
       }
 
       // Live deduplication against user's existing saved leads
-      const existingLeads = db
+      const existingLeads = (await db
         .prepare(`SELECT google_place_id, website, business_name, city FROM leads WHERE user_id = ?`)
-        .all(req.userProfile!.id) as Pick<
+        .all(req.userProfile!.id)) as unknown as Pick<
         Lead,
         'google_place_id' | 'website' | 'business_name' | 'city'
       >[];
@@ -792,11 +1224,11 @@ export function createApiRouter() {
     }
   });
 
-  router.post('/leads/deduplicate', requireAuth, (req: AuthedRequest, res: Response) => {
+  router.post('/leads/deduplicate', requireAuth, async (req: AuthedRequest, res: Response) => {
     const candidates = Array.isArray(req.body?.candidates) ? req.body.candidates : [];
-    const existingLeads = db
+    const existingLeads = (await db
       .prepare(`SELECT google_place_id, website, business_name, city FROM leads WHERE user_id = ?`)
-      .all(req.userProfile!.id) as Pick<
+      .all(req.userProfile!.id)) as unknown as Pick<
       Lead,
       'google_place_id' | 'website' | 'business_name' | 'city'
     >[];
@@ -809,47 +1241,50 @@ export function createApiRouter() {
   // 4. LEADS CRUD, BULK SAVE & CONTACT ENRICHMENT
   // ==========================================
 
-  router.get('/leads', requireAuth, (req: AuthedRequest, res: Response) => {
+  router.get('/leads', requireAuth, async (req: AuthedRequest, res: Response) => {
     const uid = req.userProfile!.id;
-    const leads = db
+    const leads = (await db
       .prepare(`SELECT * FROM leads WHERE user_id = ? ORDER BY created_at DESC`)
-      .all(uid) as Lead[];
+      .all(uid)) as unknown as Lead[];
     res.json({ leads });
   });
 
-  router.get('/leads/:id', requireAuth, (req: AuthedRequest, res: Response) => {
+  router.get('/leads/:id', requireAuth, async (req: AuthedRequest, res: Response) => {
     const uid = req.userProfile!.id;
-    const lead = db
+    const lead = (await db
       .prepare(`SELECT * FROM leads WHERE id = ? AND user_id = ?`)
-      .get(req.params.id, uid) as Lead | undefined;
+      .get(req.params.id, uid)) as Lead | undefined;
 
     if (!lead) {
       res.status(404).json({ error: 'Lead not found.' });
       return;
     }
 
-    const contacts = db
+    const contacts = await db
       .prepare(`SELECT * FROM lead_contacts WHERE lead_id = ? ORDER BY checked_at DESC`)
       .all(lead.id);
     const audits = (
-      db
+      (await db
         .prepare(`SELECT * FROM audits WHERE lead_id = ? ORDER BY created_at DESC`)
-        .all(lead.id) as Array<Record<string, unknown>>
+        .all(lead.id)) as Array<Record<string, unknown>>
     ).map((a) => ({ ...a, verified: Boolean(a.verified) }));
-    const messages = db
+    const messages = await db
       .prepare(`SELECT * FROM outreach_messages WHERE lead_id = ? ORDER BY created_at DESC`)
       .all(lead.id);
-    const activities = db
+    const activities = await db
       .prepare(`SELECT * FROM activities WHERE lead_id = ? AND user_id = ? ORDER BY created_at DESC`)
       .all(lead.id, uid);
-    const dnc = db
+    const dnc = await db
       .prepare(`SELECT * FROM do_not_contact WHERE lead_id = ? AND user_id = ?`)
       .all(lead.id, uid);
 
     res.json({ lead, contacts, audits, messages, activities, dnc });
   });
 
-  function saveSingleLead(uid: string, payload: Record<string, unknown>): { lead: Lead; duplicate: boolean } {
+  async function saveSingleLead(
+    uid: string,
+    payload: Record<string, unknown>
+  ): Promise<{ lead: Lead; duplicate: boolean }> {
     const businessName = String(payload.business_name || '').trim();
     if (!businessName) {
       throw new Error('Business name is required.');
@@ -860,9 +1295,9 @@ export function createApiRouter() {
     const city = String(payload.city || '').trim();
 
     // Check duplicates
-    const existing = db
+    const existing = (await db
       .prepare(`SELECT * FROM leads WHERE user_id = ?`)
-      .all(uid) as Lead[];
+      .all(uid)) as unknown as Lead[];
     const domain = normalizeDomain(website);
 
     const matched = existing.find(
@@ -906,7 +1341,8 @@ export function createApiRouter() {
     const leadId = newId('lead');
     const sourceUrl = String(payload.source_url || payload.google_maps_url || website || '').trim();
 
-    db.prepare(`
+    await db
+      .prepare(`
       INSERT INTO leads (
         id, user_id, business_name, category, country, state_region, city, postcode, address,
         phone, email, website, instagram_url, linkedin_url, owner_name, google_place_id, source_url,
@@ -920,90 +1356,97 @@ export function createApiRouter() {
         ?, ?, ?, ?,
         ?, ?, ?, ?, ?
       )
-    `).run(
-      leadId,
-      uid,
-      businessName,
-      category,
-      country,
-      String(payload.state_region || '').trim(),
-      city,
-      String(payload.postcode || '').trim(),
-      String(payload.address || '').trim(),
-      String(payload.phone || '').trim(),
-      String(payload.email || '').trim().toLowerCase(),
-      website,
-      String(payload.instagram_url || '').trim(),
-      String(payload.linkedin_url || '').trim(),
-      String(payload.owner_name || '').trim(),
-      placeId,
-      sourceUrl,
-      payload.google_rating !== undefined && payload.google_rating !== null && payload.google_rating !== ''
-        ? Number(payload.google_rating)
-        : null,
-      payload.review_count !== undefined && payload.review_count !== null && payload.review_count !== ''
-        ? Number(payload.review_count)
-        : null,
-      String(payload.opening_hours || '').trim(),
-      payload.lat !== undefined && payload.lat !== null ? Number(payload.lat) : null,
-      payload.lng !== undefined && payload.lng !== null ? Number(payload.lng) : null,
-      score.total,
-      score.explanation,
-      score.mainOpportunity,
-      score.suggestedService,
-      score.recommendedNextAction,
-      String(payload.lead_status || 'New Lead'),
-      Number(payload.estimated_deal_value) || 0,
-      (['corporate', 'sole_trader', 'individual', 'unknown'].includes(String(payload.subscriber_type))
-        ? String(payload.subscriber_type)
-        : 'corporate') as SubscriberType,
-      String(payload.lawful_basis || 'Legitimate Interest (B2B)'),
-      String(payload.notes || ''),
-      String(payload.followup_date || '')
-    );
+    `)
+      .run(
+        leadId,
+        uid,
+        businessName,
+        category,
+        country,
+        String(payload.state_region || '').trim(),
+        city,
+        String(payload.postcode || '').trim(),
+        String(payload.address || '').trim(),
+        String(payload.phone || '').trim(),
+        String(payload.email || '').trim().toLowerCase(),
+        website,
+        String(payload.instagram_url || '').trim(),
+        String(payload.linkedin_url || '').trim(),
+        String(payload.owner_name || '').trim(),
+        placeId,
+        sourceUrl,
+        payload.google_rating !== undefined && payload.google_rating !== null && payload.google_rating !== ''
+          ? Number(payload.google_rating)
+          : null,
+        payload.review_count !== undefined && payload.review_count !== null && payload.review_count !== ''
+          ? Number(payload.review_count)
+          : null,
+        String(payload.opening_hours || '').trim(),
+        payload.lat !== undefined && payload.lat !== null ? Number(payload.lat) : null,
+        payload.lng !== undefined && payload.lng !== null ? Number(payload.lng) : null,
+        score.total,
+        score.explanation,
+        score.mainOpportunity,
+        score.suggestedService,
+        score.recommendedNextAction,
+        String(payload.lead_status || 'New Lead'),
+        Number(payload.estimated_deal_value) || 0,
+        (['corporate', 'sole_trader', 'individual', 'unknown'].includes(String(payload.subscriber_type))
+          ? String(payload.subscriber_type)
+          : 'corporate') as SubscriberType,
+        String(payload.lawful_basis || 'Legitimate Interest (B2B)'),
+        String(payload.notes || ''),
+        String(payload.followup_date || '')
+      );
 
     // Record attributed source contacts
     if (payload.phone) {
-      db.prepare(
-        `INSERT INTO lead_contacts (id, lead_id, contact_type, contact_value, source_url, verification_status)
-         VALUES (?, ?, 'phone', ?, ?, 'verified')`
-      ).run(newId('cnt'), leadId, String(payload.phone).trim(), sourceUrl || 'Manual Entry');
+      await db
+        .prepare(
+          `INSERT INTO lead_contacts (id, lead_id, contact_type, contact_value, source_url, verification_status)
+           VALUES (?, ?, 'phone', ?, ?, 'verified')`
+        )
+        .run(newId('cnt'), leadId, String(payload.phone).trim(), sourceUrl || 'Manual Entry');
     }
     if (payload.email) {
       const check = validateEmailSyntax(String(payload.email));
-      db.prepare(
-        `INSERT INTO lead_contacts (id, lead_id, contact_type, contact_value, source_url, verification_status)
-         VALUES (?, ?, 'email', ?, ?, ?)`
-      ).run(
-        newId('cnt'),
-        leadId,
-        String(payload.email).trim().toLowerCase(),
-        sourceUrl || 'Manual Entry',
-        check.status
-      );
+      await db
+        .prepare(
+          `INSERT INTO lead_contacts (id, lead_id, contact_type, contact_value, source_url, verification_status)
+           VALUES (?, ?, 'email', ?, ?, ?)`
+        )
+        .run(
+          newId('cnt'),
+          leadId,
+          String(payload.email).trim().toLowerCase(),
+          sourceUrl || 'Manual Entry',
+          check.status
+        );
     }
     if (website) {
-      db.prepare(
-        `INSERT INTO lead_contacts (id, lead_id, contact_type, contact_value, source_url, verification_status)
-         VALUES (?, ?, 'website', ?, ?, 'verified')`
-      ).run(newId('cnt'), leadId, website, sourceUrl || website);
+      await db
+        .prepare(
+          `INSERT INTO lead_contacts (id, lead_id, contact_type, contact_value, source_url, verification_status)
+           VALUES (?, ?, 'website', ?, ?, 'verified')`
+        )
+        .run(newId('cnt'), leadId, website, sourceUrl || website);
     }
 
-    logActivity(uid, leadId, 'lead_saved', `Saved lead: ${businessName} (${city || country})`);
-    const created = db.prepare(`SELECT * FROM leads WHERE id = ?`).get(leadId) as Lead;
+    await logActivity(uid, leadId, 'lead_saved', `Saved lead: ${businessName} (${city || country})`);
+    const created = (await db.prepare(`SELECT * FROM leads WHERE id = ?`).get(leadId)) as unknown as Lead;
     return { lead: created, duplicate: false };
   }
 
-  router.post('/leads', requireAuth, (req: AuthedRequest, res: Response) => {
+  router.post('/leads', requireAuth, async (req: AuthedRequest, res: Response) => {
     try {
-      const { lead, duplicate } = saveSingleLead(req.userProfile!.id, req.body || {});
+      const { lead, duplicate } = await saveSingleLead(req.userProfile!.id, req.body || {});
       res.status(duplicate ? 200 : 201).json({ lead, duplicate });
     } catch (err: unknown) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Invalid lead data.' });
     }
   });
 
-  router.post('/leads/bulk', requireAuth, (req: AuthedRequest, res: Response) => {
+  router.post('/leads/bulk', requireAuth, async (req: AuthedRequest, res: Response) => {
     try {
       const items = Array.isArray(req.body?.leads) ? req.body.leads : [];
       if (!items.length) {
@@ -1013,7 +1456,7 @@ export function createApiRouter() {
       const saved: Lead[] = [];
       let skippedDuplicates = 0;
       for (const item of items.slice(0, 100)) {
-        const result = saveSingleLead(req.userProfile!.id, item);
+        const result = await saveSingleLead(req.userProfile!.id, item);
         if (result.duplicate) skippedDuplicates += 1;
         else saved.push(result.lead);
       }
@@ -1023,11 +1466,11 @@ export function createApiRouter() {
     }
   });
 
-  router.patch('/leads/:id', requireAuth, (req: AuthedRequest, res: Response) => {
+  router.patch('/leads/:id', requireAuth, async (req: AuthedRequest, res: Response) => {
     const uid = req.userProfile!.id;
-    const existing = db
+    const existing = (await db
       .prepare(`SELECT * FROM leads WHERE id = ? AND user_id = ?`)
-      .get(req.params.id, uid) as Lead | undefined;
+      .get(req.params.id, uid)) as Lead | undefined;
 
     if (!existing) {
       res.status(404).json({ error: 'Lead not found.' });
@@ -1058,7 +1501,8 @@ export function createApiRouter() {
       followup_date: body.followup_date ?? existing.followup_date,
     };
 
-    db.prepare(`
+    await db
+      .prepare(`
       UPDATE leads SET
         business_name = ?, category = ?, country = ?, city = ?, address = ?,
         phone = ?, email = ?, website = ?, instagram_url = ?, linkedin_url = ?,
@@ -1066,30 +1510,31 @@ export function createApiRouter() {
         subscriber_type = ?, lawful_basis = ?, notes = ?, followup_date = ?,
         last_activity_at = datetime('now')
       WHERE id = ? AND user_id = ?
-    `).run(
-      fields.business_name,
-      fields.category,
-      fields.country,
-      fields.city,
-      fields.address,
-      fields.phone,
-      fields.email,
-      fields.website,
-      fields.instagram_url,
-      fields.linkedin_url,
-      fields.owner_name,
-      fields.lead_status,
-      fields.estimated_deal_value,
-      fields.subscriber_type,
-      fields.lawful_basis,
-      fields.notes,
-      fields.followup_date,
-      existing.id,
-      uid
-    );
+    `)
+      .run(
+        fields.business_name,
+        fields.category,
+        fields.country,
+        fields.city,
+        fields.address,
+        fields.phone,
+        fields.email,
+        fields.website,
+        fields.instagram_url,
+        fields.linkedin_url,
+        fields.owner_name,
+        fields.lead_status,
+        fields.estimated_deal_value,
+        fields.subscriber_type,
+        fields.lawful_basis,
+        fields.notes,
+        fields.followup_date,
+        existing.id,
+        uid
+      );
 
     if (body.lead_status && body.lead_status !== existing.lead_status) {
-      logActivity(
+      await logActivity(
         uid,
         existing.id,
         'stage_changed',
@@ -1097,40 +1542,40 @@ export function createApiRouter() {
       );
     }
 
-    const updated = db.prepare(`SELECT * FROM leads WHERE id = ?`).get(existing.id) as Lead;
+    const updated = (await db.prepare(`SELECT * FROM leads WHERE id = ?`).get(existing.id)) as unknown as Lead;
     res.json({ lead: updated });
   });
 
-  router.delete('/leads/:id', requireAuth, (req: AuthedRequest, res: Response) => {
+  router.delete('/leads/:id', requireAuth, async (req: AuthedRequest, res: Response) => {
     const uid = req.userProfile!.id;
-    const existing = db
+    const existing = (await db
       .prepare(`SELECT id, business_name FROM leads WHERE id = ? AND user_id = ?`)
-      .get(req.params.id, uid) as { id: string; business_name: string } | undefined;
+      .get(req.params.id, uid)) as { id: string; business_name: string } | undefined;
 
     if (!existing) {
       res.status(404).json({ error: 'Lead not found.' });
       return;
     }
 
-    db.prepare(`DELETE FROM leads WHERE id = ? AND user_id = ?`).run(existing.id, uid);
-    logActivity(uid, null, 'lead_deleted', `Deleted lead record: ${existing.business_name}`);
+    await db.prepare(`DELETE FROM leads WHERE id = ? AND user_id = ?`).run(existing.id, uid);
+    await logActivity(uid, null, 'lead_deleted', `Deleted lead record: ${existing.business_name}`);
     res.json({ ok: true });
   });
 
   // GDPR Personal Data Export for a specific lead
-  router.get('/leads/:id/export', requireAuth, (req: AuthedRequest, res: Response) => {
+  router.get('/leads/:id/export', requireAuth, async (req: AuthedRequest, res: Response) => {
     const uid = req.userProfile!.id;
-    const lead = db
+    const lead = (await db
       .prepare(`SELECT * FROM leads WHERE id = ? AND user_id = ?`)
-      .get(req.params.id, uid) as Lead | undefined;
+      .get(req.params.id, uid)) as Lead | undefined;
     if (!lead) {
       res.status(404).json({ error: 'Lead not found.' });
       return;
     }
-    const contacts = db.prepare(`SELECT * FROM lead_contacts WHERE lead_id = ?`).all(lead.id);
-    const audits = db.prepare(`SELECT * FROM audits WHERE lead_id = ?`).all(lead.id);
-    const messages = db.prepare(`SELECT * FROM outreach_messages WHERE lead_id = ?`).all(lead.id);
-    const activities = db
+    const contacts = await db.prepare(`SELECT * FROM lead_contacts WHERE lead_id = ?`).all(lead.id);
+    const audits = await db.prepare(`SELECT * FROM audits WHERE lead_id = ?`).all(lead.id);
+    const messages = await db.prepare(`SELECT * FROM outreach_messages WHERE lead_id = ?`).all(lead.id);
+    const activities = await db
       .prepare(`SELECT * FROM activities WHERE lead_id = ? AND user_id = ?`)
       .all(lead.id, uid);
 
@@ -1148,9 +1593,9 @@ export function createApiRouter() {
 
       let lead: Lead | undefined;
       if (leadId) {
-        lead = db
+        lead = (await db
           .prepare(`SELECT * FROM leads WHERE id = ? AND user_id = ?`)
-          .get(leadId, uid) as Lead | undefined;
+          .get(leadId, uid)) as Lead | undefined;
         if (!lead) {
           res.status(404).json({ error: 'Lead not found.' });
           return;
@@ -1171,9 +1616,9 @@ export function createApiRouter() {
            VALUES (?, ?, ?, ?, ?, ?)`
         );
 
-        const existingContacts = db
+        const existingContacts = (await db
           .prepare(`SELECT contact_type, contact_value FROM lead_contacts WHERE lead_id = ?`)
-          .all(lead.id) as Array<{ contact_type: string; contact_value: string }>;
+          .all(lead.id)) as Array<{ contact_type: string; contact_value: string }>;
         const existingKeys = new Set(
           existingContacts.map((c) => `${c.contact_type}::${c.contact_value.toLowerCase()}`)
         );
@@ -1186,7 +1631,7 @@ export function createApiRouter() {
         for (const c of inspection.contacts) {
           const key = `${c.contact_type}::${c.contact_value.toLowerCase()}`;
           if (!existingKeys.has(key)) {
-            insertContact.run(
+            await insertContact.run(
               newId('cnt'),
               lead.id,
               c.contact_type,
@@ -1214,22 +1659,24 @@ export function createApiRouter() {
           review_count: lead.review_count,
         });
 
-        db.prepare(
-          `UPDATE leads SET email = ?, phone = ?, instagram_url = ?, linkedin_url = ?,
-           lead_score = ?, score_explanation = ?, last_activity_at = datetime('now')
-           WHERE id = ? AND user_id = ?`
-        ).run(
-          discoveredEmail,
-          discoveredPhone,
-          discoveredInsta,
-          discoveredLinkedIn,
-          updatedScore.total,
-          updatedScore.explanation,
-          lead.id,
-          uid
-        );
+        await db
+          .prepare(
+            `UPDATE leads SET email = ?, phone = ?, instagram_url = ?, linkedin_url = ?,
+             lead_score = ?, score_explanation = ?, last_activity_at = datetime('now')
+             WHERE id = ? AND user_id = ?`
+          )
+          .run(
+            discoveredEmail,
+            discoveredPhone,
+            discoveredInsta,
+            discoveredLinkedIn,
+            updatedScore.total,
+            updatedScore.explanation,
+            lead.id,
+            uid
+          );
 
-        logActivity(
+        await logActivity(
           uid,
           lead.id,
           'lead_enriched',
@@ -1238,7 +1685,7 @@ export function createApiRouter() {
       }
 
       const contacts = lead
-        ? db.prepare(`SELECT * FROM lead_contacts WHERE lead_id = ? ORDER BY checked_at DESC`).all(lead.id)
+        ? await db.prepare(`SELECT * FROM lead_contacts WHERE lead_id = ? ORDER BY checked_at DESC`).all(lead.id)
         : inspection.contacts;
 
       res.json({
@@ -1267,9 +1714,9 @@ export function createApiRouter() {
 
       let lead: Lead | undefined;
       if (leadId) {
-        lead = db
+        lead = (await db
           .prepare(`SELECT * FROM leads WHERE id = ? AND user_id = ?`)
-          .get(leadId, uid) as Lead | undefined;
+          .get(leadId, uid)) as Lead | undefined;
       }
 
       const finalName = String(businessName || lead?.business_name || '').trim();
@@ -1311,7 +1758,7 @@ export function createApiRouter() {
 
         for (const f of findings) {
           const aid = newId('aud');
-          insertAudit.run(
+          await insertAudit.run(
             aid,
             lead.id,
             f.audit_type,
@@ -1349,24 +1796,26 @@ export function createApiRouter() {
             ? 'Audited'
             : lead.lead_status;
 
-        db.prepare(
-          `UPDATE leads SET
-            lead_score = ?, score_explanation = ?, main_opportunity = ?,
-            suggested_service = ?, recommended_next_action = ?, lead_status = ?,
-            last_activity_at = datetime('now')
-           WHERE id = ? AND user_id = ?`
-        ).run(
-          score.total,
-          score.explanation,
-          findings[0]?.problem_title || score.mainOpportunity,
-          findings[0]?.suggested_service || score.suggestedService,
-          score.recommendedNextAction,
-          nextStatus,
-          lead.id,
-          uid
-        );
+        await db
+          .prepare(
+            `UPDATE leads SET
+              lead_score = ?, score_explanation = ?, main_opportunity = ?,
+              suggested_service = ?, recommended_next_action = ?, lead_status = ?,
+              last_activity_at = datetime('now')
+             WHERE id = ? AND user_id = ?`
+          )
+          .run(
+            score.total,
+            score.explanation,
+            findings[0]?.problem_title || score.mainOpportunity,
+            findings[0]?.suggested_service || score.suggestedService,
+            score.recommendedNextAction,
+            nextStatus,
+            lead.id,
+            uid
+          );
 
-        logActivity(
+        await logActivity(
           uid,
           lead.id,
           'audit_completed',
@@ -1424,20 +1873,20 @@ export function createApiRouter() {
     }
   }
 
-  router.post('/audit/website', requireAuth, aiLimiter, (req: AuthedRequest, res: Response) => {
+  router.post('/audit/website', requireAuth, requireSection('ai-audit'), aiLimiter, (req: AuthedRequest, res: Response) => {
     const scope = req.body?.scope === 'full' ? 'full' : 'website';
     void handleAudit(req, res, scope);
   });
 
-  router.post('/audit/social', requireAuth, aiLimiter, (req: AuthedRequest, res: Response) => {
+  router.post('/audit/social', requireAuth, requireSection('ai-audit'), aiLimiter, (req: AuthedRequest, res: Response) => {
     void handleAudit(req, res, 'social');
   });
 
-  router.get('/audits', requireAuth, (req: AuthedRequest, res: Response) => {
+  router.get('/audits', requireAuth, requireSection('ai-audit'), async (req: AuthedRequest, res: Response) => {
     const uid = req.userProfile!.id;
     const leadId = req.query.leadId ? String(req.query.leadId) : '';
     const rows = leadId
-      ? db
+      ? await db
           .prepare(
             `SELECT a.*, l.business_name FROM audits a
              INNER JOIN leads l ON l.id = a.lead_id
@@ -1445,7 +1894,7 @@ export function createApiRouter() {
              ORDER BY a.created_at DESC`
           )
           .all(uid, leadId)
-      : db
+      : await db
           .prepare(
             `SELECT a.*, l.business_name FROM audits a
              INNER JOIN leads l ON l.id = a.lead_id
@@ -1462,23 +1911,25 @@ export function createApiRouter() {
     });
   });
 
-  router.post('/ai/score', requireAuth, (req: AuthedRequest, res: Response) => {
+  router.post('/ai/score', requireAuth, async (req: AuthedRequest, res: Response) => {
     const uid = req.userProfile!.id;
     const { leadId } = req.body || {};
 
     if (leadId) {
-      const lead = db
+      const lead = (await db
         .prepare(`SELECT * FROM leads WHERE id = ? AND user_id = ?`)
-        .get(leadId, uid) as Lead | undefined;
+        .get(leadId, uid)) as Lead | undefined;
       if (!lead) {
         res.status(404).json({ error: 'Lead not found.' });
         return;
       }
-      const highCount = (
-        db
-          .prepare(`SELECT COUNT(*) as c FROM audits WHERE lead_id = ? AND priority = 'High'`)
-          .get(lead.id) as { c: number }
-      ).c;
+      const highCount = Number(
+        (
+          (await db
+            .prepare(`SELECT COUNT(*) as c FROM audits WHERE lead_id = ? AND priority = 'High'`)
+            .get(lead.id)) as { c: number } | undefined
+        )?.c || 0
+      );
 
       const breakdown = computeLeadScore({
         category: lead.category,
@@ -1493,18 +1944,20 @@ export function createApiRouter() {
         highPriorityFindingsCount: highCount,
       });
 
-      db.prepare(
-        `UPDATE leads SET lead_score = ?, score_explanation = ?, main_opportunity = ?,
-         suggested_service = ?, recommended_next_action = ? WHERE id = ? AND user_id = ?`
-      ).run(
-        breakdown.total,
-        breakdown.explanation,
-        breakdown.mainOpportunity,
-        breakdown.suggestedService,
-        breakdown.recommendedNextAction,
-        lead.id,
-        uid
-      );
+      await db
+        .prepare(
+          `UPDATE leads SET lead_score = ?, score_explanation = ?, main_opportunity = ?,
+           suggested_service = ?, recommended_next_action = ? WHERE id = ? AND user_id = ?`
+        )
+        .run(
+          breakdown.total,
+          breakdown.explanation,
+          breakdown.mainOpportunity,
+          breakdown.suggestedService,
+          breakdown.recommendedNextAction,
+          lead.id,
+          uid
+        );
 
       res.json({ score: breakdown });
       return;
@@ -1518,7 +1971,7 @@ export function createApiRouter() {
   // 6. OUTREACH STUDIO & TEMPLATES
   // ==========================================
 
-  router.post('/ai/outreach', requireAuth, aiLimiter, async (req: AuthedRequest, res: Response) => {
+  router.post('/ai/outreach', requireAuth, requireSection('outreach'), aiLimiter, async (req: AuthedRequest, res: Response) => {
     try {
       const uid = req.userProfile!.id;
       const {
@@ -1539,13 +1992,13 @@ export function createApiRouter() {
       let lead: Lead | undefined;
       let topAudit: { problem_title: string; solution: string } | undefined;
       if (leadId) {
-        lead = db
+        lead = (await db
           .prepare(`SELECT * FROM leads WHERE id = ? AND user_id = ?`)
-          .get(leadId, uid) as Lead | undefined;
+          .get(leadId, uid)) as Lead | undefined;
         if (lead) {
-          topAudit = db
+          topAudit = (await db
             .prepare(`SELECT problem_title, solution FROM audits WHERE lead_id = ? ORDER BY created_at DESC LIMIT 1`)
-            .get(lead.id) as { problem_title: string; solution: string } | undefined;
+            .get(lead.id)) as { problem_title: string; solution: string } | undefined;
         }
       }
 
@@ -1580,9 +2033,9 @@ export function createApiRouter() {
     }
   });
 
-  router.get('/outreach', requireAuth, (req: AuthedRequest, res: Response) => {
+  router.get('/outreach', requireAuth, requireSection('outreach'), async (req: AuthedRequest, res: Response) => {
     const uid = req.userProfile!.id;
-    const messages = db
+    const messages = await db
       .prepare(
         `SELECT om.*, l.business_name as lead_name
          FROM outreach_messages om
@@ -1594,14 +2047,14 @@ export function createApiRouter() {
     res.json({ messages });
   });
 
-  router.post('/outreach', requireAuth, (req: AuthedRequest, res: Response) => {
+  router.post('/outreach', requireAuth, async (req: AuthedRequest, res: Response) => {
     const uid = req.userProfile!.id;
     const { lead_id, channel, message_type, tone, subject, message_body, approval_status } =
       req.body || {};
 
-    const lead = db
+    const lead = (await db
       .prepare(`SELECT * FROM leads WHERE id = ? AND user_id = ?`)
-      .get(lead_id, uid) as Lead | undefined;
+      .get(lead_id, uid)) as Lead | undefined;
     if (!lead) {
       res.status(404).json({ error: 'Please select a valid saved lead.' });
       return;
@@ -1619,28 +2072,30 @@ export function createApiRouter() {
     const id = newId('msg');
     const sentAt = status === 'manual_logged' ? new Date().toISOString() : null;
 
-    db.prepare(
-      `INSERT INTO outreach_messages (id, lead_id, channel, message_type, tone, subject, message_body, approval_status, sent_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      id,
-      lead.id,
-      String(channel || 'Email'),
-      String(message_type || 'First contact message'),
-      String(tone || 'Professional'),
-      String(subject || ''),
-      bodyText,
-      status,
-      sentAt
-    );
+    await db
+      .prepare(
+        `INSERT INTO outreach_messages (id, lead_id, channel, message_type, tone, subject, message_body, approval_status, sent_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        id,
+        lead.id,
+        String(channel || 'Email'),
+        String(message_type || 'First contact message'),
+        String(tone || 'Professional'),
+        String(subject || ''),
+        bodyText,
+        status,
+        sentAt
+      );
 
     if (status === 'manual_logged') {
       if (['New Lead', 'Qualified', 'Audited'].includes(lead.lead_status)) {
-        db.prepare(`UPDATE leads SET lead_status = 'Contacted', last_activity_at = datetime('now') WHERE id = ?`).run(
-          lead.id
-        );
+        await db
+          .prepare(`UPDATE leads SET lead_status = 'Contacted', last_activity_at = datetime('now') WHERE id = ? AND user_id = ?`)
+          .run(lead.id, uid);
       }
-      logActivity(
+      await logActivity(
         uid,
         lead.id,
         'outreach_manual',
@@ -1648,7 +2103,7 @@ export function createApiRouter() {
       );
     }
 
-    const saved = db
+    const saved = await db
       .prepare(
         `SELECT om.*, l.business_name as lead_name FROM outreach_messages om INNER JOIN leads l ON l.id = om.lead_id WHERE om.id = ?`
       )
@@ -1656,15 +2111,15 @@ export function createApiRouter() {
     res.status(201).json({ message: saved });
   });
 
-  router.patch('/outreach/:id', requireAuth, (req: AuthedRequest, res: Response) => {
+  router.patch('/outreach/:id', requireAuth, async (req: AuthedRequest, res: Response) => {
     const uid = req.userProfile!.id;
-    const existing = db
+    const existing = (await db
       .prepare(
         `SELECT om.* FROM outreach_messages om
          INNER JOIN leads l ON l.id = om.lead_id
          WHERE om.id = ? AND l.user_id = ?`
       )
-      .get(req.params.id, uid) as Record<string, unknown> | undefined;
+      .get(req.params.id, uid)) as Record<string, unknown> | undefined;
 
     if (!existing) {
       res.status(404).json({ error: 'Message not found.' });
@@ -1678,17 +2133,19 @@ export function createApiRouter() {
         ? new Date().toISOString()
         : existing.sent_at;
 
-    db.prepare(
-      `UPDATE outreach_messages SET subject = ?, message_body = ?, approval_status = ?, sent_at = ? WHERE id = ?`
-    ).run(
-      subject ?? existing.subject,
-      message_body ?? existing.message_body,
-      nextStatus,
-      sentAt,
-      req.params.id
-    );
+    await db
+      .prepare(
+        `UPDATE outreach_messages SET subject = ?, message_body = ?, approval_status = ?, sent_at = ? WHERE id = ?`
+      )
+      .run(
+        subject ?? existing.subject,
+        message_body ?? existing.message_body,
+        nextStatus,
+        sentAt,
+        req.params.id
+      );
 
-    const updated = db
+    const updated = await db
       .prepare(
         `SELECT om.*, l.business_name as lead_name FROM outreach_messages om INNER JOIN leads l ON l.id = om.lead_id WHERE om.id = ?`
       )
@@ -1696,42 +2153,43 @@ export function createApiRouter() {
     res.json({ message: updated });
   });
 
-  router.get('/templates', requireAuth, (req: AuthedRequest, res: Response) => {
-    const templates = db
+  router.get('/templates', requireAuth, async (req: AuthedRequest, res: Response) => {
+    const templates = await db
       .prepare(`SELECT * FROM outreach_templates WHERE user_id = ? ORDER BY created_at DESC`)
       .all(req.userProfile!.id);
     res.json({ templates });
   });
 
-  router.post('/templates', requireAuth, (req: AuthedRequest, res: Response) => {
+  router.post('/templates', requireAuth, async (req: AuthedRequest, res: Response) => {
     const { name, channel, message_type, tone, subject, body } = req.body || {};
     if (!name || !body) {
       res.status(400).json({ error: 'Template name and body are required.' });
       return;
     }
     const id = newId('tpl');
-    db.prepare(
-      `INSERT INTO outreach_templates (id, user_id, name, channel, message_type, tone, subject, body)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      id,
-      req.userProfile!.id,
-      String(name).trim(),
-      String(channel || 'Email'),
-      String(message_type || 'First contact message'),
-      String(tone || 'Professional'),
-      String(subject || ''),
-      String(body)
-    );
-    const saved = db.prepare(`SELECT * FROM outreach_templates WHERE id = ?`).get(id);
+    await db
+      .prepare(
+        `INSERT INTO outreach_templates (id, user_id, name, channel, message_type, tone, subject, body)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        id,
+        req.userProfile!.id,
+        String(name).trim(),
+        String(channel || 'Email'),
+        String(message_type || 'First contact message'),
+        String(tone || 'Professional'),
+        String(subject || ''),
+        String(body)
+      );
+    const saved = await db.prepare(`SELECT * FROM outreach_templates WHERE id = ?`).get(id);
     res.status(201).json({ template: saved });
   });
 
-  router.delete('/templates/:id', requireAuth, (req: AuthedRequest, res: Response) => {
-    db.prepare(`DELETE FROM outreach_templates WHERE id = ? AND user_id = ?`).run(
-      req.params.id,
-      req.userProfile!.id
-    );
+  router.delete('/templates/:id', requireAuth, async (req: AuthedRequest, res: Response) => {
+    await db
+      .prepare(`DELETE FROM outreach_templates WHERE id = ? AND user_id = ?`)
+      .run(req.params.id, req.userProfile!.id);
     res.json({ ok: true });
   });
 
@@ -1739,35 +2197,37 @@ export function createApiRouter() {
   // 7. OUTREACH CAMPAIGN MANAGER
   // ==========================================
 
-  router.get('/campaigns', requireAuth, (req: AuthedRequest, res: Response) => {
+  router.get('/campaigns', requireAuth, requireSection('campaigns'), async (req: AuthedRequest, res: Response) => {
     const uid = req.userProfile!.id;
-    const rows = db
+    const rows = (await db
       .prepare(`SELECT * FROM campaigns WHERE user_id = ? ORDER BY created_at DESC`)
-      .all(uid) as Array<Record<string, unknown>>;
+      .all(uid)) as Array<Record<string, unknown>>;
 
-    const campaigns = rows.map((c) => {
-      const leads = db
-        .prepare(
-          `SELECT cl.*, l.business_name, l.email, l.city, l.country
-           FROM campaign_leads cl
-           INNER JOIN leads l ON l.id = cl.lead_id
-           WHERE cl.campaign_id = ?`
-        )
-        .all(String(c.id));
-      return {
-        ...c,
-        require_manual_approval: Boolean(c.require_manual_approval),
-        stop_on_reply: Boolean(c.stop_on_reply),
-        stop_on_opt_out: Boolean(c.stop_on_opt_out),
-        steps: JSON.parse(String(c.steps_json || '[]')),
-        leads,
-      };
-    });
+    const campaigns = await Promise.all(
+      rows.map(async (c) => {
+        const leads = await db
+          .prepare(
+            `SELECT cl.*, l.business_name, l.email, l.city, l.country
+             FROM campaign_leads cl
+             INNER JOIN leads l ON l.id = cl.lead_id
+             WHERE cl.campaign_id = ?`
+          )
+          .all(String(c.id));
+        return {
+          ...c,
+          require_manual_approval: Boolean(c.require_manual_approval),
+          stop_on_reply: Boolean(c.stop_on_reply),
+          stop_on_opt_out: Boolean(c.stop_on_opt_out),
+          steps: JSON.parse(String(c.steps_json || '[]')),
+          leads,
+        };
+      })
+    );
 
     res.json({ campaigns });
   });
 
-  router.post('/campaigns/create', requireAuth, (req: AuthedRequest, res: Response) => {
+  router.post('/campaigns/create', requireAuth, requireSection('campaigns'), async (req: AuthedRequest, res: Response) => {
     const uid = req.userProfile!.id;
     const {
       campaign_name,
@@ -1785,24 +2245,26 @@ export function createApiRouter() {
     }
 
     const id = newId('cmp');
-    db.prepare(
-      `INSERT INTO campaigns (id, user_id, campaign_name, channel, status, require_manual_approval, stop_on_reply, stop_on_opt_out, steps_json)
-       VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?)`
-    ).run(
-      id,
-      uid,
-      String(campaign_name).trim(),
-      String(channel),
-      require_manual_approval ? 1 : 0,
-      stop_on_reply ? 1 : 0,
-      stop_on_opt_out ? 1 : 0,
-      JSON.stringify(Array.isArray(steps) ? steps : [])
-    );
+    await db
+      .prepare(
+        `INSERT INTO campaigns (id, user_id, campaign_name, channel, status, require_manual_approval, stop_on_reply, stop_on_opt_out, steps_json)
+         VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?)`
+      )
+      .run(
+        id,
+        uid,
+        String(campaign_name).trim(),
+        String(channel),
+        require_manual_approval ? 1 : 0,
+        stop_on_reply ? 1 : 0,
+        stop_on_opt_out ? 1 : 0,
+        JSON.stringify(Array.isArray(steps) ? steps : [])
+      );
 
     // Filter out suppressed / Do Not Contact leads automatically
-    const suppressedRows = db
+    const suppressedRows = (await db
       .prepare(`SELECT lead_id FROM do_not_contact WHERE user_id = ? AND lead_id IS NOT NULL`)
-      .all(uid) as Array<{ lead_id: string }>;
+      .all(uid)) as Array<{ lead_id: string }>;
     const suppressedIds = new Set(suppressedRows.map((r) => r.lead_id));
 
     let enrolled = 0;
@@ -1810,28 +2272,30 @@ export function createApiRouter() {
     const nextFollowup = new Date(Date.now() + 86400000).toISOString();
 
     for (const leadId of Array.isArray(lead_ids) ? lead_ids : []) {
-      const owned = db
+      const owned = (await db
         .prepare(`SELECT id, lead_status FROM leads WHERE id = ? AND user_id = ?`)
-        .get(leadId, uid) as { id: string; lead_status: string } | undefined;
+        .get(leadId, uid)) as { id: string; lead_status: string } | undefined;
       if (!owned) continue;
       if (suppressedIds.has(owned.id) || owned.lead_status === 'Do Not Contact') {
         skippedSuppressed += 1;
         continue;
       }
-      db.prepare(
-        `INSERT OR IGNORE INTO campaign_leads (id, campaign_id, lead_id, current_step, next_followup_at, status)
-         VALUES (?, ?, ?, 1, ?, ?)`
-      ).run(
-        newId('cl'),
-        id,
-        owned.id,
-        nextFollowup,
-        require_manual_approval ? 'pending_approval' : 'active'
-      );
+      await db
+        .prepare(
+          `INSERT OR IGNORE INTO campaign_leads (id, campaign_id, lead_id, current_step, next_followup_at, status)
+           VALUES (?, ?, ?, 1, ?, ?)`
+        )
+        .run(
+          newId('cl'),
+          id,
+          owned.id,
+          nextFollowup,
+          require_manual_approval ? 'pending_approval' : 'active'
+        );
       enrolled += 1;
     }
 
-    logActivity(
+    await logActivity(
       uid,
       null,
       'campaign_created',
@@ -1841,12 +2305,12 @@ export function createApiRouter() {
     res.status(201).json({ id, enrolled, skippedSuppressed });
   });
 
-  router.post('/campaigns/pause', requireAuth, (req: AuthedRequest, res: Response) => {
+  router.post('/campaigns/pause', requireAuth, async (req: AuthedRequest, res: Response) => {
     const uid = req.userProfile!.id;
     const { campaignId, status } = req.body || {};
-    const existing = db
+    const existing = (await db
       .prepare(`SELECT * FROM campaigns WHERE id = ? AND user_id = ?`)
-      .get(campaignId, uid) as Record<string, unknown> | undefined;
+      .get(campaignId, uid)) as Record<string, unknown> | undefined;
 
     if (!existing) {
       res.status(404).json({ error: 'Campaign not found.' });
@@ -1854,12 +2318,10 @@ export function createApiRouter() {
     }
 
     const nextStatus = status === 'active' ? 'active' : 'paused';
-    db.prepare(`UPDATE campaigns SET status = ? WHERE id = ? AND user_id = ?`).run(
-      nextStatus,
-      campaignId,
-      uid
-    );
-    logActivity(
+    await db
+      .prepare(`UPDATE campaigns SET status = ? WHERE id = ? AND user_id = ?`)
+      .run(nextStatus, campaignId, uid);
+    await logActivity(
       uid,
       null,
       'campaign_updated',
@@ -1868,11 +2330,11 @@ export function createApiRouter() {
     res.json({ ok: true, status: nextStatus });
   });
 
-  router.patch('/campaigns/:id/leads/:leadId', requireAuth, (req: AuthedRequest, res: Response) => {
+  router.patch('/campaigns/:id/leads/:leadId', requireAuth, async (req: AuthedRequest, res: Response) => {
     const uid = req.userProfile!.id;
-    const camp = db
+    const camp = (await db
       .prepare(`SELECT * FROM campaigns WHERE id = ? AND user_id = ?`)
-      .get(req.params.id, uid) as Record<string, unknown> | undefined;
+      .get(req.params.id, uid)) as Record<string, unknown> | undefined;
     if (!camp) {
       res.status(404).json({ error: 'Campaign not found.' });
       return;
@@ -1880,36 +2342,45 @@ export function createApiRouter() {
 
     const { action } = req.body || {};
     if (action === 'approve_step') {
-      db.prepare(
-        `UPDATE campaign_leads SET status = 'active', current_step = current_step + 1, next_followup_at = datetime('now', '+3 days')
-         WHERE campaign_id = ? AND lead_id = ?`
-      ).run(req.params.id, req.params.leadId);
-      logActivity(uid, req.params.leadId, 'campaign_step_approved', 'Approved next campaign follow-up step');
+      await db
+        .prepare(
+          `UPDATE campaign_leads SET status = 'active', current_step = current_step + 1, next_followup_at = datetime('now', '+3 days')
+           WHERE campaign_id = ? AND lead_id = ?`
+        )
+        .run(req.params.id, req.params.leadId);
+      await logActivity(uid, req.params.leadId, 'campaign_step_approved', 'Approved next campaign follow-up step');
     } else if (action === 'record_reply') {
-      db.prepare(
-        `UPDATE campaign_leads SET status = 'replied', next_followup_at = NULL WHERE campaign_id = ? AND lead_id = ?`
-      ).run(req.params.id, req.params.leadId);
-      db.prepare(`UPDATE leads SET lead_status = 'Interested', last_activity_at = datetime('now') WHERE id = ? AND user_id = ?`).run(
-        req.params.leadId,
-        uid
-      );
-      logActivity(
+      await db
+        .prepare(
+          `UPDATE campaign_leads SET status = 'replied', next_followup_at = NULL WHERE campaign_id = ? AND lead_id = ?`
+        )
+        .run(req.params.id, req.params.leadId);
+      await db
+        .prepare(`UPDATE leads SET lead_status = 'Interested', last_activity_at = datetime('now') WHERE id = ? AND user_id = ?`)
+        .run(req.params.leadId, uid);
+      await logActivity(
         uid,
         req.params.leadId,
         'reply_received',
         'Recorded prospect reply — sequence automatically stopped'
       );
     } else if (action === 'opt_out') {
-      db.prepare(
-        `UPDATE campaign_leads SET status = 'opted_out', next_followup_at = NULL WHERE campaign_id = ? AND lead_id = ?`
-      ).run(req.params.id, req.params.leadId);
-      db.prepare(
-        `UPDATE leads SET lead_status = 'Do Not Contact', last_activity_at = datetime('now') WHERE id = ? AND user_id = ?`
-      ).run(req.params.leadId, uid);
-      db.prepare(
-        `INSERT INTO do_not_contact (id, user_id, lead_id, channel, reason) VALUES (?, ?, ?, ?, ?)`
-      ).run(newId('dnc'), uid, req.params.leadId, String(camp.channel || 'All'), 'Opted out during campaign');
-      logActivity(
+      await db
+        .prepare(
+          `UPDATE campaign_leads SET status = 'opted_out', next_followup_at = NULL WHERE campaign_id = ? AND lead_id = ?`
+        )
+        .run(req.params.id, req.params.leadId);
+      await db
+        .prepare(
+          `UPDATE leads SET lead_status = 'Do Not Contact', last_activity_at = datetime('now') WHERE id = ? AND user_id = ?`
+        )
+        .run(req.params.leadId, uid);
+      await db
+        .prepare(
+          `INSERT INTO do_not_contact (id, user_id, lead_id, channel, reason) VALUES (?, ?, ?, ?, ?)`
+        )
+        .run(newId('dnc'), uid, req.params.leadId, String(camp.channel || 'All'), 'Opted out during campaign');
+      await logActivity(
         uid,
         req.params.leadId,
         'opted_out',
@@ -1924,47 +2395,51 @@ export function createApiRouter() {
   // 8. CRM PIPELINE UPDATE
   // ==========================================
 
-  router.post('/crm/update', requireAuth, (req: AuthedRequest, res: Response) => {
+  router.post('/crm/update', requireAuth, requireSection('crm'), async (req: AuthedRequest, res: Response) => {
     const uid = req.userProfile!.id;
     const { leadId, lead_status, estimated_deal_value, notes, followup_date } = req.body || {};
 
-    const lead = db
+    const lead = (await db
       .prepare(`SELECT * FROM leads WHERE id = ? AND user_id = ?`)
-      .get(leadId, uid) as Lead | undefined;
+      .get(leadId, uid)) as Lead | undefined;
     if (!lead) {
       res.status(404).json({ error: 'Lead not found.' });
       return;
     }
 
     const nextStatus = lead_status || lead.lead_status;
-    db.prepare(
-      `UPDATE leads SET lead_status = ?, estimated_deal_value = ?, notes = ?, followup_date = ?, last_activity_at = datetime('now')
-       WHERE id = ? AND user_id = ?`
-    ).run(
-      nextStatus,
-      estimated_deal_value !== undefined ? Number(estimated_deal_value) || 0 : lead.estimated_deal_value,
-      notes !== undefined ? String(notes) : lead.notes,
-      followup_date !== undefined ? String(followup_date) : lead.followup_date,
-      lead.id,
-      uid
-    );
+    await db
+      .prepare(
+        `UPDATE leads SET lead_status = ?, estimated_deal_value = ?, notes = ?, followup_date = ?, last_activity_at = datetime('now')
+         WHERE id = ? AND user_id = ?`
+      )
+      .run(
+        nextStatus,
+        estimated_deal_value !== undefined ? Number(estimated_deal_value) || 0 : lead.estimated_deal_value,
+        notes !== undefined ? String(notes) : lead.notes,
+        followup_date !== undefined ? String(followup_date) : lead.followup_date,
+        lead.id,
+        uid
+      );
 
     if (nextStatus === 'Do Not Contact') {
-      const hasDnc = db
+      const hasDnc = await db
         .prepare(`SELECT id FROM do_not_contact WHERE user_id = ? AND lead_id = ?`)
         .get(uid, lead.id);
       if (!hasDnc) {
-        db.prepare(
-          `INSERT INTO do_not_contact (id, user_id, lead_id, channel, reason) VALUES (?, ?, ?, 'All', 'Moved to Do Not Contact in CRM')`
-        ).run(newId('dnc'), uid, lead.id);
+        await db
+          .prepare(
+            `INSERT INTO do_not_contact (id, user_id, lead_id, channel, reason) VALUES (?, ?, ?, 'All', 'Moved to Do Not Contact in CRM')`
+          )
+          .run(newId('dnc'), uid, lead.id);
       }
     }
 
     if (nextStatus !== lead.lead_status) {
-      logActivity(uid, lead.id, 'crm_stage', `Pipeline stage updated: ${lead.business_name} → ${nextStatus}`);
+      await logActivity(uid, lead.id, 'crm_stage', `Pipeline stage updated: ${lead.business_name} → ${nextStatus}`);
     }
 
-    const updated = db.prepare(`SELECT * FROM leads WHERE id = ?`).get(lead.id);
+    const updated = await db.prepare(`SELECT * FROM leads WHERE id = ?`).get(lead.id);
     res.json({ lead: updated });
   });
 
@@ -1972,7 +2447,7 @@ export function createApiRouter() {
   // 9. AI PROPOSAL GENERATOR & PROPOSALS CRUD
   // ==========================================
 
-  router.post('/ai/proposal', requireAuth, aiLimiter, async (req: AuthedRequest, res: Response) => {
+  router.post('/ai/proposal', requireAuth, requireSection('proposals'), aiLimiter, async (req: AuthedRequest, res: Response) => {
     try {
       const {
         businessName,
@@ -2017,10 +2492,10 @@ export function createApiRouter() {
     }
   });
 
-  router.get('/proposals', requireAuth, (req: AuthedRequest, res: Response) => {
-    const rows = db
+  router.get('/proposals', requireAuth, requireSection('proposals'), async (req: AuthedRequest, res: Response) => {
+    const rows = (await db
       .prepare(`SELECT * FROM proposals WHERE user_id = ? ORDER BY created_at DESC`)
-      .all(req.userProfile!.id) as Array<Record<string, unknown>>;
+      .all(req.userProfile!.id)) as Array<Record<string, unknown>>;
 
     const proposals = rows.map((r) => ({
       ...r,
@@ -2032,7 +2507,7 @@ export function createApiRouter() {
     res.json({ proposals });
   });
 
-  router.post('/proposals', requireAuth, (req: AuthedRequest, res: Response) => {
+  router.post('/proposals', requireAuth, async (req: AuthedRequest, res: Response) => {
     const uid = req.userProfile!.id;
     const b = req.body || {};
     if (!String(b.business_name || '').trim() || !String(b.proposal_title || '').trim()) {
@@ -2042,73 +2517,76 @@ export function createApiRouter() {
 
     const id = newId('prop');
     const leadId = b.lead_id ? String(b.lead_id) : null;
-    db.prepare(`
+    await db
+      .prepare(`
       INSERT INTO proposals (
         id, user_id, lead_id, business_name, industry, proposal_title,
         services_json, problems_json, solutions_json, deliverables_json,
         price, currency, duration, payment_terms, client_requirements, executive_summary, status
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      id,
-      uid,
-      leadId,
-      String(b.business_name).trim(),
-      String(b.industry || ''),
-      String(b.proposal_title).trim(),
-      JSON.stringify(Array.isArray(b.services) ? b.services : []),
-      JSON.stringify(Array.isArray(b.problems) ? b.problems : []),
-      JSON.stringify(Array.isArray(b.solutions) ? b.solutions : []),
-      JSON.stringify(Array.isArray(b.deliverables) ? b.deliverables : []),
-      Number(b.price) || 0,
-      String(b.currency || 'GBP'),
-      String(b.duration || '3 Months'),
-      String(b.payment_terms || ''),
-      String(b.client_requirements || ''),
-      String(b.executive_summary || ''),
-      String(b.status || 'Draft')
-    );
+    `)
+      .run(
+        id,
+        uid,
+        leadId,
+        String(b.business_name).trim(),
+        String(b.industry || ''),
+        String(b.proposal_title).trim(),
+        JSON.stringify(Array.isArray(b.services) ? b.services : []),
+        JSON.stringify(Array.isArray(b.problems) ? b.problems : []),
+        JSON.stringify(Array.isArray(b.solutions) ? b.solutions : []),
+        JSON.stringify(Array.isArray(b.deliverables) ? b.deliverables : []),
+        Number(b.price) || 0,
+        String(b.currency || 'GBP'),
+        String(b.duration || '3 Months'),
+        String(b.payment_terms || ''),
+        String(b.client_requirements || ''),
+        String(b.executive_summary || ''),
+        String(b.status || 'Draft')
+      );
 
     if (leadId && b.status === 'Sent') {
-      db.prepare(
-        `UPDATE leads SET lead_status = 'Proposal Sent', estimated_deal_value = CASE WHEN estimated_deal_value = 0 THEN ? ELSE estimated_deal_value END WHERE id = ? AND user_id = ?`
-      ).run(Number(b.price) || 0, leadId, uid);
+      await db
+        .prepare(
+          `UPDATE leads SET lead_status = 'Proposal Sent', estimated_deal_value = CASE WHEN estimated_deal_value = 0 THEN ? ELSE estimated_deal_value END WHERE id = ? AND user_id = ?`
+        )
+        .run(Number(b.price) || 0, leadId, uid);
     }
 
-    logActivity(uid, leadId, 'proposal_saved', `Saved proposal "${String(b.proposal_title)}" for ${String(b.business_name)}`);
+    await logActivity(uid, leadId, 'proposal_saved', `Saved proposal "${String(b.proposal_title)}" for ${String(b.business_name)}`);
     res.status(201).json({ id });
   });
 
-  router.patch('/proposals/:id', requireAuth, (req: AuthedRequest, res: Response) => {
+  router.patch('/proposals/:id', requireAuth, async (req: AuthedRequest, res: Response) => {
     const uid = req.userProfile!.id;
-    const existing = db
+    const existing = (await db
       .prepare(`SELECT * FROM proposals WHERE id = ? AND user_id = ?`)
-      .get(req.params.id, uid) as Record<string, unknown> | undefined;
+      .get(req.params.id, uid)) as Record<string, unknown> | undefined;
     if (!existing) {
       res.status(404).json({ error: 'Proposal not found.' });
       return;
     }
 
     const nextStatus = String(req.body?.status || existing.status);
-    db.prepare(`UPDATE proposals SET status = ? WHERE id = ? AND user_id = ?`).run(
-      nextStatus,
-      req.params.id,
-      uid
-    );
+    await db
+      .prepare(`UPDATE proposals SET status = ? WHERE id = ? AND user_id = ?`)
+      .run(nextStatus, req.params.id, uid);
 
     if (existing.lead_id) {
       if (nextStatus === 'Sent') {
-        db.prepare(`UPDATE leads SET lead_status = 'Proposal Sent' WHERE id = ? AND user_id = ?`).run(
-          String(existing.lead_id),
-          uid
-        );
+        await db
+          .prepare(`UPDATE leads SET lead_status = 'Proposal Sent' WHERE id = ? AND user_id = ?`)
+          .run(String(existing.lead_id), uid);
       } else if (nextStatus === 'Accepted') {
-        db.prepare(
-          `UPDATE leads SET lead_status = 'Won', estimated_deal_value = ? WHERE id = ? AND user_id = ?`
-        ).run(Number(existing.price) || 0, String(existing.lead_id), uid);
+        await db
+          .prepare(
+            `UPDATE leads SET lead_status = 'Won', estimated_deal_value = ? WHERE id = ? AND user_id = ?`
+          )
+          .run(Number(existing.price) || 0, String(existing.lead_id), uid);
       }
     }
 
-    logActivity(
+    await logActivity(
       uid,
       existing.lead_id ? String(existing.lead_id) : null,
       'proposal_status',
@@ -2121,8 +2599,8 @@ export function createApiRouter() {
   // 10. TASKS & COMPLIANCE (DNC / GDPR)
   // ==========================================
 
-  router.get('/tasks', requireAuth, (req: AuthedRequest, res: Response) => {
-    const tasks = db
+  router.get('/tasks', requireAuth, async (req: AuthedRequest, res: Response) => {
+    const tasks = await db
       .prepare(
         `SELECT t.*, l.business_name FROM tasks t
          LEFT JOIN leads l ON l.id = t.lead_id
@@ -2133,46 +2611,45 @@ export function createApiRouter() {
     res.json({ tasks });
   });
 
-  router.post('/tasks', requireAuth, (req: AuthedRequest, res: Response) => {
+  router.post('/tasks', requireAuth, async (req: AuthedRequest, res: Response) => {
     const { task_title, due_date, lead_id } = req.body || {};
     if (!String(task_title || '').trim()) {
       res.status(400).json({ error: 'Task title is required.' });
       return;
     }
     const id = newId('tsk');
-    db.prepare(
-      `INSERT INTO tasks (id, user_id, lead_id, task_title, due_date, status) VALUES (?, ?, ?, ?, ?, 'pending')`
-    ).run(
-      id,
-      req.userProfile!.id,
-      lead_id || null,
-      String(task_title).trim(),
-      String(due_date || new Date(Date.now() + 86400000).toISOString().slice(0, 10))
-    );
-    const task = db.prepare(`SELECT * FROM tasks WHERE id = ?`).get(id);
+    await db
+      .prepare(
+        `INSERT INTO tasks (id, user_id, lead_id, task_title, due_date, status) VALUES (?, ?, ?, ?, ?, 'pending')`
+      )
+      .run(
+        id,
+        req.userProfile!.id,
+        lead_id || null,
+        String(task_title).trim(),
+        String(due_date || new Date(Date.now() + 86400000).toISOString().slice(0, 10))
+      );
+    const task = await db.prepare(`SELECT * FROM tasks WHERE id = ?`).get(id);
     res.status(201).json({ task });
   });
 
-  router.patch('/tasks/:id', requireAuth, (req: AuthedRequest, res: Response) => {
+  router.patch('/tasks/:id', requireAuth, async (req: AuthedRequest, res: Response) => {
     const status = req.body?.status === 'completed' ? 'completed' : 'pending';
-    db.prepare(`UPDATE tasks SET status = ? WHERE id = ? AND user_id = ?`).run(
-      status,
-      req.params.id,
-      req.userProfile!.id
-    );
+    await db
+      .prepare(`UPDATE tasks SET status = ? WHERE id = ? AND user_id = ?`)
+      .run(status, req.params.id, req.userProfile!.id);
     res.json({ ok: true, status });
   });
 
-  router.delete('/tasks/:id', requireAuth, (req: AuthedRequest, res: Response) => {
-    db.prepare(`DELETE FROM tasks WHERE id = ? AND user_id = ?`).run(
-      req.params.id,
-      req.userProfile!.id
-    );
+  router.delete('/tasks/:id', requireAuth, async (req: AuthedRequest, res: Response) => {
+    await db
+      .prepare(`DELETE FROM tasks WHERE id = ? AND user_id = ?`)
+      .run(req.params.id, req.userProfile!.id);
     res.json({ ok: true });
   });
 
-  router.get('/compliance/dnc', requireAuth, (req: AuthedRequest, res: Response) => {
-    const records = db
+  router.get('/compliance/dnc', requireAuth, requireSection('settings'), async (req: AuthedRequest, res: Response) => {
+    const records = await db
       .prepare(
         `SELECT d.*, l.business_name, l.email FROM do_not_contact d
          LEFT JOIN leads l ON l.id = d.lead_id
@@ -2183,45 +2660,57 @@ export function createApiRouter() {
     res.json({ records });
   });
 
-  router.post('/compliance/dnc', requireAuth, (req: AuthedRequest, res: Response) => {
+  router.post('/compliance/dnc', requireAuth, requireSection('settings'), async (req: AuthedRequest, res: Response) => {
     const uid = req.userProfile!.id;
     const { lead_id, channel = 'All', reason = 'Opt-out requested' } = req.body || {};
+    if (lead_id) {
+      const owned = await db
+        .prepare(`SELECT id FROM leads WHERE id = ? AND user_id = ?`)
+        .get(lead_id, uid);
+      if (!owned) {
+        res.status(404).json({ error: 'Lead not found.' });
+        return;
+      }
+    }
     const id = newId('dnc');
-    db.prepare(
-      `INSERT INTO do_not_contact (id, user_id, lead_id, channel, reason) VALUES (?, ?, ?, ?, ?)`
-    ).run(id, uid, lead_id || null, String(channel), String(reason));
+    await db
+      .prepare(
+        `INSERT INTO do_not_contact (id, user_id, lead_id, channel, reason) VALUES (?, ?, ?, ?, ?)`
+      )
+      .run(id, uid, lead_id || null, String(channel), String(reason));
 
     if (lead_id) {
-      db.prepare(`UPDATE leads SET lead_status = 'Do Not Contact' WHERE id = ? AND user_id = ?`).run(
-        lead_id,
-        uid
-      );
-      // Automatically stop any active campaign sequences for this lead
-      db.prepare(
-        `UPDATE campaign_leads SET status = 'opted_out', next_followup_at = NULL WHERE lead_id = ?`
-      ).run(lead_id);
-      logActivity(uid, lead_id, 'dnc_added', `Added to Do Not Contact list (${channel}): ${reason}`);
+      await db
+        .prepare(`UPDATE leads SET lead_status = 'Do Not Contact' WHERE id = ? AND user_id = ?`)
+        .run(lead_id, uid);
+      // Automatically stop any active campaign sequences owned by this user for this lead
+      await db
+        .prepare(
+          `UPDATE campaign_leads SET status = 'opted_out', next_followup_at = NULL
+           WHERE lead_id = ? AND campaign_id IN (SELECT id FROM campaigns WHERE user_id = ?)`
+        )
+        .run(lead_id, uid);
+      await logActivity(uid, lead_id, 'dnc_added', `Added to Do Not Contact list (${channel}): ${reason}`);
     }
 
     res.status(201).json({ id });
   });
 
-  router.delete('/compliance/dnc/:id', requireAuth, (req: AuthedRequest, res: Response) => {
-    db.prepare(`DELETE FROM do_not_contact WHERE id = ? AND user_id = ?`).run(
-      req.params.id,
-      req.userProfile!.id
-    );
+  router.delete('/compliance/dnc/:id', requireAuth, requireSection('settings'), async (req: AuthedRequest, res: Response) => {
+    await db
+      .prepare(`DELETE FROM do_not_contact WHERE id = ? AND user_id = ?`)
+      .run(req.params.id, req.userProfile!.id);
     res.json({ ok: true });
   });
 
-  router.get('/compliance/export-all', requireAuth, (req: AuthedRequest, res: Response) => {
+  router.get('/compliance/export-all', requireAuth, requireSection('settings'), async (req: AuthedRequest, res: Response) => {
     const uid = req.userProfile!.id;
-    const leads = db.prepare(`SELECT * FROM leads WHERE user_id = ?`).all(uid);
-    const campaigns = db.prepare(`SELECT * FROM campaigns WHERE user_id = ?`).all(uid);
-    const proposals = db.prepare(`SELECT * FROM proposals WHERE user_id = ?`).all(uid);
-    const tasks = db.prepare(`SELECT * FROM tasks WHERE user_id = ?`).all(uid);
-    const dnc = db.prepare(`SELECT * FROM do_not_contact WHERE user_id = ?`).all(uid);
-    const activities = db.prepare(`SELECT * FROM activities WHERE user_id = ?`).all(uid);
+    const leads = await db.prepare(`SELECT * FROM leads WHERE user_id = ?`).all(uid);
+    const campaigns = await db.prepare(`SELECT * FROM campaigns WHERE user_id = ?`).all(uid);
+    const proposals = await db.prepare(`SELECT * FROM proposals WHERE user_id = ?`).all(uid);
+    const tasks = await db.prepare(`SELECT * FROM tasks WHERE user_id = ?`).all(uid);
+    const dnc = await db.prepare(`SELECT * FROM do_not_contact WHERE user_id = ?`).all(uid);
+    const activities = await db.prepare(`SELECT * FROM activities WHERE user_id = ?`).all(uid);
 
     res.json({
       exportedAt: new Date().toISOString(),
@@ -2239,11 +2728,11 @@ export function createApiRouter() {
   // 11. INTEGRATIONS (GOOGLE MAPS, GMAIL, CALENDAR, LINKEDIN, INSTAGRAM)
   // ==========================================
 
-  router.get('/integrations', requireAuth, (req: AuthedRequest, res: Response) => {
+  router.get('/integrations', requireAuth, requireSection('integrations'), async (req: AuthedRequest, res: Response) => {
     const uid = req.userProfile!.id;
-    const rows = db
+    const rows = (await db
       .prepare(`SELECT provider, connection_status, account_label, last_checked_at FROM integrations WHERE user_id = ?`)
-      .all(uid) as Array<{
+      .all(uid)) as Array<{
       provider: string;
       connection_status: string;
       account_label: string;
@@ -2267,10 +2756,14 @@ export function createApiRouter() {
       integrations: [
         {
           provider: 'google_maps',
-          name: 'Google Maps & Places API (New)',
-          status: hasMaps ? 'Connected' : 'Permission Required',
-          accountLabel: hasMaps ? 'Server Places API (New) Active' : 'Requires Maps API Key',
-          description: 'Powers authorised Places Text Search, Place Details, and interactive prospect map pins.',
+          name: 'Maps & Business Discovery',
+          status: 'Connected',
+          accountLabel: hasMaps
+            ? 'Google Places API (New) Active'
+            : 'OpenStreetMap Free Map & Search Active ($0 Tier)',
+          description: hasMaps
+            ? 'Powers authorised Places Text Search, Place Details, and interactive prospect map pins.'
+            : 'Interactive Leaflet + OpenStreetMap map and live local business discovery running free with zero Google billing required.',
           callbackUrl: '',
         },
         {
@@ -2441,7 +2934,7 @@ export function createApiRouter() {
       }
 
       if (leadId) {
-        logActivity(req.userProfile!.id, String(leadId), 'gmail_draft', `Saved Gmail draft to ${to}`);
+        await logActivity(req.userProfile!.id, String(leadId), 'gmail_draft', `Saved Gmail draft to ${to}`);
       }
       res.status(201).json({ ok: true, draftId: data.id });
     } catch (err) {
@@ -2473,18 +2966,22 @@ export function createApiRouter() {
       return;
     }
 
-    // Enforce Do Not Contact suppression
+    // Verify lead ownership and enforce Do Not Contact suppression
     if (leadId) {
-      const lead = db
+      const lead = (await db
         .prepare(`SELECT * FROM leads WHERE id = ? AND user_id = ?`)
-        .get(leadId, uid) as Lead | undefined;
-      const dnc = db
+        .get(leadId, uid)) as Lead | undefined;
+      if (!lead) {
+        res.status(404).json({ error: 'Lead not found.' });
+        return;
+      }
+      const dnc = await db
         .prepare(`SELECT id FROM do_not_contact WHERE user_id = ? AND lead_id = ?`)
         .get(uid, leadId);
       const compliance = checkUkPecrCompliance(
-        (lead?.country || 'UK') as SupportedCountry,
-        (lead?.subscriber_type || 'corporate') as SubscriberType,
-        Boolean(dnc) || lead?.lead_status === 'Do Not Contact'
+        (lead.country || 'UK') as SupportedCountry,
+        (lead.subscriber_type || 'corporate') as SubscriberType,
+        Boolean(dnc) || lead.lead_status === 'Do Not Contact'
       );
       if (!compliance.allowed) {
         res.status(403).json({ error: compliance.notice });
@@ -2513,21 +3010,28 @@ export function createApiRouter() {
       }
 
       if (messageId) {
-        db.prepare(
-          `UPDATE outreach_messages SET approval_status = 'sent', sent_at = datetime('now') WHERE id = ?`
-        ).run(String(messageId));
+        await db
+          .prepare(
+            `UPDATE outreach_messages SET approval_status = 'sent', sent_at = datetime('now')
+             WHERE id = ? AND lead_id IN (SELECT id FROM leads WHERE user_id = ?)`
+          )
+          .run(String(messageId), uid);
       } else if (leadId) {
-        db.prepare(
-          `INSERT INTO outreach_messages (id, lead_id, channel, message_type, tone, subject, message_body, approval_status, sent_at)
-           VALUES (?, ?, 'Email', 'Approved Gmail Outreach', 'Professional', ?, ?, 'sent', datetime('now'))`
-        ).run(newId('msg'), String(leadId), String(subject || ''), String(body));
+        await db
+          .prepare(
+            `INSERT INTO outreach_messages (id, lead_id, channel, message_type, tone, subject, message_body, approval_status, sent_at)
+             VALUES (?, ?, 'Email', 'Approved Gmail Outreach', 'Professional', ?, ?, 'sent', datetime('now'))`
+          )
+          .run(newId('msg'), String(leadId), String(subject || ''), String(body));
       }
 
       if (leadId) {
-        db.prepare(
-          `UPDATE leads SET lead_status = CASE WHEN lead_status IN ('New Lead','Qualified','Audited') THEN 'Contacted' ELSE lead_status END, last_activity_at = datetime('now') WHERE id = ? AND user_id = ?`
-        ).run(String(leadId), uid);
-        logActivity(uid, String(leadId), 'gmail_sent', `Sent approved Gmail outreach to ${to}`);
+        await db
+          .prepare(
+            `UPDATE leads SET lead_status = CASE WHEN lead_status IN ('New Lead','Qualified','Audited') THEN 'Contacted' ELSE lead_status END, last_activity_at = datetime('now') WHERE id = ? AND user_id = ?`
+          )
+          .run(String(leadId), uid);
+        await logActivity(uid, String(leadId), 'gmail_sent', `Sent approved Gmail outreach to ${to}`);
       }
 
       res.json({ ok: true, gmailMessageId: data.id });
@@ -2538,9 +3042,9 @@ export function createApiRouter() {
   });
 
   // Google Calendar API Proxy + Local Meetings Sync
-  router.get('/integrations/calendar', requireAuth, async (req: AuthedRequest, res: Response) => {
+  router.get('/integrations/calendar', requireAuth, requireSection('meetings'), async (req: AuthedRequest, res: Response) => {
     const uid = req.userProfile!.id;
-    const localMeetings = db
+    const localMeetings = await db
       .prepare(
         `SELECT m.*, l.business_name FROM meetings m
          LEFT JOIN leads l ON l.id = m.lead_id
@@ -2607,7 +3111,7 @@ export function createApiRouter() {
     }
   });
 
-  router.post('/integrations/calendar/events', requireAuth, async (req: AuthedRequest, res: Response) => {
+  router.post('/integrations/calendar/events', requireAuth, requireSection('meetings'), async (req: AuthedRequest, res: Response) => {
     const uid = req.userProfile!.id;
     const accessToken = String(req.headers['x-google-access-token'] || '').trim();
     const { title, leadId, attendeeEmail, startTime, endTime, notes, syncToGoogle } = req.body || {};
@@ -2659,27 +3163,31 @@ export function createApiRouter() {
     }
 
     const id = newId('mtg');
-    db.prepare(
-      `INSERT INTO meetings (id, user_id, lead_id, title, attendee_email, start_time, end_time, google_event_id, meeting_link, notes)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      id,
-      uid,
-      leadId || null,
-      String(title).trim(),
-      String(attendeeEmail || '').trim(),
-      new Date(startTime).toISOString(),
-      new Date(endTime).toISOString(),
-      googleEventId,
-      meetingLink,
-      String(notes || '')
-    );
+    await db
+      .prepare(
+        `INSERT INTO meetings (id, user_id, lead_id, title, attendee_email, start_time, end_time, google_event_id, meeting_link, notes)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        id,
+        uid,
+        leadId || null,
+        String(title).trim(),
+        String(attendeeEmail || '').trim(),
+        new Date(startTime).toISOString(),
+        new Date(endTime).toISOString(),
+        googleEventId,
+        meetingLink,
+        String(notes || '')
+      );
 
     if (leadId) {
-      db.prepare(
-        `UPDATE leads SET lead_status = 'Meeting Booked', last_activity_at = datetime('now') WHERE id = ? AND user_id = ?`
-      ).run(String(leadId), uid);
-      logActivity(uid, String(leadId), 'meeting_booked', `Scheduled meeting: ${String(title).trim()}`);
+      await db
+        .prepare(
+          `UPDATE leads SET lead_status = 'Meeting Booked', last_activity_at = datetime('now') WHERE id = ? AND user_id = ?`
+        )
+        .run(String(leadId), uid);
+      await logActivity(uid, String(leadId), 'meeting_booked', `Scheduled meeting: ${String(title).trim()}`);
     }
 
     res.status(201).json({ id, googleEventId, meetingLink });
@@ -2688,9 +3196,9 @@ export function createApiRouter() {
   router.delete('/integrations/calendar/events/:id', requireAuth, async (req: AuthedRequest, res: Response) => {
     const uid = req.userProfile!.id;
     const accessToken = String(req.headers['x-google-access-token'] || '').trim();
-    const meeting = db
+    const meeting = (await db
       .prepare(`SELECT * FROM meetings WHERE id = ? AND user_id = ?`)
-      .get(req.params.id, uid) as { id: string; google_event_id: string } | undefined;
+      .get(req.params.id, uid)) as { id: string; google_event_id: string } | undefined;
 
     if (meeting?.google_event_id && accessToken) {
       await fetch(
@@ -2701,7 +3209,7 @@ export function createApiRouter() {
       ).catch(() => null);
     }
 
-    db.prepare(`DELETE FROM meetings WHERE id = ? AND user_id = ?`).run(req.params.id, uid);
+    await db.prepare(`DELETE FROM meetings WHERE id = ? AND user_id = ?`).run(req.params.id, uid);
     res.json({ ok: true });
   });
 
@@ -2767,6 +3275,318 @@ export function createApiRouter() {
     });
   });
 
+  // ==========================================
+  // 12. SUPER ADMIN ACCESS CONTROL & GOVERNANCE
+  // ==========================================
+
+  router.get('/admin/users', requireAuth, requireSuperAdmin, async (_req: AuthedRequest, res: Response) => {
+    try {
+      const nowIso = new Date().toISOString();
+      const rows = (await db
+        .prepare(
+          `SELECT id, full_name, email, company_name, role, access_status, allowed_sections,
+                  approved_by, approved_at, last_login_at, email_verified, auth_provider,
+                  data_retention_days, default_country, created_at,
+                  (SELECT COUNT(*) FROM sessions s WHERE s.user_id = profiles.id AND s.expires_at > ?) as active_sessions
+           FROM profiles
+           WHERE id <> 'usr_demo_workspace'
+           ORDER BY
+             CASE WHEN role = 'super_admin' THEN 0 WHEN access_status = 'pending' THEN 1 WHEN role = 'admin' THEN 2 ELSE 3 END,
+             created_at DESC`
+        )
+        .all(nowIso)) as Array<Record<string, unknown>>;
+
+      const users = rows.map((r) => ({
+        ...sanitizeUser(r),
+        approved_by: String(r.approved_by || ''),
+        approved_at: String(r.approved_at || ''),
+        active_sessions: Number(r.active_sessions || 0),
+      }));
+
+      const registrationMode = await getRegistrationMode();
+      const securityLogs = await db
+        .prepare(
+          `SELECT a.id, a.activity_type, a.description, a.created_at, p.email as actor_email, p.full_name as actor_name
+           FROM activities a
+           LEFT JOIN profiles p ON p.id = a.user_id
+           WHERE a.activity_type IN (
+             'super_admin_created', 'access_requested', 'google_access_requested',
+             'member_invited', 'member_updated', 'member_removed', 'access_policy_updated',
+             'account_created', 'google_signin'
+           )
+           ORDER BY a.created_at DESC LIMIT 30`
+        )
+        .all();
+
+      res.json({ users, registrationMode, securityLogs });
+    } catch (err) {
+      console.error('Admin list users error:', err);
+      res.status(500).json({ error: 'Unable to load access control directory.' });
+    }
+  });
+
+  router.post('/admin/users', requireAuth, requireSuperAdmin, async (req: AuthedRequest, res: Response) => {
+    try {
+      const {
+        full_name,
+        email,
+        password = '',
+        auth_provider,
+        company_name = '',
+        role = 'member',
+        allowed_sections = null,
+        default_country = 'UK',
+      } = req.body || {};
+
+      const cleanName = String(full_name || '').trim();
+      const cleanEmail = String(email || '').trim().toLowerCase();
+      const cleanPassword = String(password || '');
+      const cleanCompany = String(company_name || '').trim();
+      const isGoogleOnly = auth_provider === 'google' || (!cleanPassword && auth_provider !== 'email');
+
+      if (cleanName.length < 2) {
+        res.status(400).json({ error: 'Full name must be at least 2 characters.' });
+        return;
+      }
+      if (!validateEmailSyntax(cleanEmail).valid) {
+        res.status(400).json({ error: 'Please enter a valid work email address.' });
+        return;
+      }
+      if (!isGoogleOnly && (cleanPassword.length < 8 || cleanPassword.length > 128)) {
+        res.status(400).json({ error: 'Temporary password must be between 8 and 128 characters.' });
+        return;
+      }
+      if (isGoogleOnly && cleanPassword.length > 0 && (cleanPassword.length < 8 || cleanPassword.length > 128)) {
+        res.status(400).json({ error: 'Temporary password must be between 8 and 128 characters.' });
+        return;
+      }
+
+      const assignedRole: 'admin' | 'member' = role === 'admin' ? 'admin' : 'member';
+      const exists = await db.prepare(`SELECT id FROM profiles WHERE email = ?`).get(cleanEmail);
+      if (exists) {
+        res.status(409).json({ error: 'A user with this email already exists.' });
+        return;
+      }
+
+      const sanitizedSections =
+        Array.isArray(allowed_sections) && allowed_sections.length > 0
+          ? JSON.stringify(
+              allowed_sections.filter((s: unknown): s is NavSection =>
+                VALID_SECTIONS.includes(s as NavSection)
+              )
+            )
+          : null;
+
+      const country: SupportedCountry = ['UK', 'USA', 'UAE', 'India'].includes(default_country)
+        ? default_country
+        : 'UK';
+
+      const passwordHash = cleanPassword ? hashPassword(cleanPassword) : '';
+      const storedProvider = isGoogleOnly && !cleanPassword ? 'google' : 'email';
+
+      const userId = newId('usr');
+      await db
+        .prepare(
+          `INSERT INTO profiles (
+             id, full_name, email, password_hash, company_name, role, access_status,
+             allowed_sections, approved_by, approved_at, email_verified, auth_provider, default_country
+           ) VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, datetime('now'), 1, ?, ?)`
+        )
+        .run(
+          userId,
+          cleanName,
+          cleanEmail,
+          passwordHash,
+          cleanCompany,
+          assignedRole,
+          sanitizedSections,
+          req.userProfile!.email,
+          storedProvider,
+          country
+        );
+
+      await logActivity(
+        req.userProfile!.id,
+        null,
+        'member_invited',
+        `Super Admin provisioned ${assignedRole} account for ${maskEmail(cleanEmail)}`
+      );
+
+      const created = (await db.prepare(`SELECT * FROM profiles WHERE id = ?`).get(userId)) as Record<
+        string,
+        unknown
+      >;
+      res.status(201).json({
+        user: {
+          ...sanitizeUser(created),
+          approved_by: String(created.approved_by || ''),
+          approved_at: String(created.approved_at || ''),
+          active_sessions: 0,
+        },
+      });
+    } catch (err) {
+      console.error('Admin create user error:', err);
+      res.status(500).json({ error: 'Unable to create member account.' });
+    }
+  });
+
+  router.patch('/admin/users/:id', requireAuth, requireSuperAdmin, async (req: AuthedRequest, res: Response) => {
+    try {
+      const targetId = req.params.id;
+      const existing = (await db.prepare(`SELECT * FROM profiles WHERE id = ?`).get(targetId)) as
+        | Record<string, unknown>
+        | undefined;
+      if (!existing) {
+        res.status(404).json({ error: 'Member not found.' });
+        return;
+      }
+
+      if (existing.role === 'super_admin' || targetId === req.userProfile!.id) {
+        res.status(403).json({
+          error: 'The Super Admin account cannot be demoted, suspended, or restricted.',
+        });
+        return;
+      }
+
+      const { role, access_status, allowed_sections, new_password } = req.body || {};
+
+      const nextRole: 'admin' | 'member' =
+        role === 'admin'
+          ? 'admin'
+          : role === 'member'
+          ? 'member'
+          : normalizeRole(existing.role) === 'admin'
+          ? 'admin'
+          : 'member';
+
+      const nextStatus: AccessStatus =
+        access_status === 'active' || access_status === 'pending' || access_status === 'suspended'
+          ? access_status
+          : normalizeAccessStatus(existing.access_status);
+
+      let nextSectionsRaw: string | null =
+        existing.allowed_sections !== undefined && existing.allowed_sections !== null
+          ? String(existing.allowed_sections)
+          : null;
+      if (allowed_sections === null) {
+        nextSectionsRaw = null;
+      } else if (Array.isArray(allowed_sections)) {
+        const cleaned = allowed_sections.filter((s: unknown): s is NavSection =>
+          VALID_SECTIONS.includes(s as NavSection)
+        );
+        nextSectionsRaw = JSON.stringify(cleaned);
+      }
+
+      if (new_password !== undefined && String(new_password).length > 0) {
+        if (String(new_password).length < 8 || String(new_password).length > 128) {
+          res.status(400).json({ error: 'New password must be between 8 and 128 characters.' });
+          return;
+        }
+        await db
+          .prepare(`UPDATE profiles SET password_hash = ? WHERE id = ?`)
+          .run(hashPassword(String(new_password)), targetId);
+        await db.prepare(`DELETE FROM sessions WHERE user_id = ?`).run(targetId);
+      }
+
+      const approvedBy =
+        nextStatus === 'active'
+          ? String(existing.approved_by || req.userProfile!.email)
+          : String(existing.approved_by || '');
+      const approvedAt =
+        nextStatus === 'active' && !existing.approved_at
+          ? new Date().toISOString()
+          : String(existing.approved_at || '');
+
+      await db
+        .prepare(
+          `UPDATE profiles
+           SET role = ?, access_status = ?, allowed_sections = ?, approved_by = ?, approved_at = ?
+           WHERE id = ?`
+        )
+        .run(nextRole, nextStatus, nextSectionsRaw, approvedBy, approvedAt, targetId);
+
+      // Revoke active sessions immediately if suspended or moved back to pending
+      if (nextStatus !== 'active') {
+        await db.prepare(`DELETE FROM sessions WHERE user_id = ?`).run(targetId);
+      }
+
+      await logActivity(
+        req.userProfile!.id,
+        null,
+        'member_updated',
+        `Updated ${maskEmail(String(existing.email))}: role=${nextRole}, status=${nextStatus}`
+      );
+
+      const updated = (await db.prepare(`SELECT * FROM profiles WHERE id = ?`).get(targetId)) as Record<
+        string,
+        unknown
+      >;
+      res.json({
+        user: {
+          ...sanitizeUser(updated),
+          approved_by: String(updated.approved_by || ''),
+          approved_at: String(updated.approved_at || ''),
+        },
+      });
+    } catch (err) {
+      console.error('Admin update user error:', err);
+      res.status(500).json({ error: 'Unable to update member permissions.' });
+    }
+  });
+
+  router.delete('/admin/users/:id', requireAuth, requireSuperAdmin, async (req: AuthedRequest, res: Response) => {
+    try {
+      const targetId = req.params.id;
+      const existing = (await db.prepare(`SELECT id, email, role FROM profiles WHERE id = ?`).get(targetId)) as
+        | { id: string; email: string; role: string }
+        | undefined;
+      if (!existing) {
+        res.status(404).json({ error: 'Member not found.' });
+        return;
+      }
+      if (existing.role === 'super_admin' || existing.id === req.userProfile!.id) {
+        res.status(403).json({ error: 'The Super Admin account cannot be deleted.' });
+        return;
+      }
+
+      await db.prepare(`DELETE FROM sessions WHERE user_id = ?`).run(targetId);
+      await db.prepare(`DELETE FROM profiles WHERE id = ?`).run(targetId);
+      await logActivity(
+        req.userProfile!.id,
+        null,
+        'member_removed',
+        `Removed member account ${maskEmail(existing.email)}`
+      );
+      res.json({ ok: true });
+    } catch (err) {
+      console.error('Admin delete user error:', err);
+      res.status(500).json({ error: 'Unable to delete member account.' });
+    }
+  });
+
+  router.patch('/admin/settings', requireAuth, requireSuperAdmin, async (req: AuthedRequest, res: Response) => {
+    try {
+      const mode: RegistrationMode =
+        req.body?.registrationMode === 'invite_only' ? 'invite_only' : 'approval_required';
+      await db
+        .prepare(
+          `INSERT INTO app_settings (key, value, updated_at) VALUES ('registration_mode', ?, datetime('now'))
+           ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')`
+        )
+        .run(mode);
+      await logActivity(
+        req.userProfile!.id,
+        null,
+        'access_policy_updated',
+        `Updated access policy to ${mode}`
+      );
+      res.json({ registrationMode: mode });
+    } catch (err) {
+      console.error('Admin settings error:', err);
+      res.status(500).json({ error: 'Unable to update access control policy.' });
+    }
+  });
+
   return router;
 }
 
@@ -2812,14 +3632,17 @@ export function registerOAuthCallbackRoutes(app: express.Express) {
         return;
       }
 
-      db.prepare(
-        `INSERT INTO integrations (id, user_id, provider, connection_status, account_label, encrypted_credentials, last_checked_at)
-         VALUES (?, ?, 'linkedin', 'Connected', 'Authorised LinkedIn Member', ?, datetime('now'))
-         ON CONFLICT(user_id, provider) DO UPDATE SET
-           connection_status = 'Connected',
-           encrypted_credentials = excluded.encrypted_credentials,
-           last_checked_at = datetime('now')`
-      ).run(newId('int'), decoded.uid, encryptCredential(tokenData.access_token));
+      await ensureDbReady();
+      await db
+        .prepare(
+          `INSERT INTO integrations (id, user_id, provider, connection_status, account_label, encrypted_credentials, last_checked_at)
+           VALUES (?, ?, 'linkedin', 'Connected', 'Authorised LinkedIn Member', ?, datetime('now'))
+           ON CONFLICT(user_id, provider) DO UPDATE SET
+             connection_status = 'Connected',
+             encrypted_credentials = excluded.encrypted_credentials,
+             last_checked_at = datetime('now')`
+        )
+        .run(newId('int'), decoded.uid, encryptCredential(tokenData.access_token));
 
       renderPopupResult(res, 'linkedin', true, 'LinkedIn connected successfully. You may close this window.');
     } catch {
@@ -2853,14 +3676,17 @@ export function registerOAuthCallbackRoutes(app: express.Express) {
         return;
       }
 
-      db.prepare(
-        `INSERT INTO integrations (id, user_id, provider, connection_status, account_label, encrypted_credentials, last_checked_at)
-         VALUES (?, ?, 'instagram', 'Connected', 'Connected Professional Instagram Account', ?, datetime('now'))
-         ON CONFLICT(user_id, provider) DO UPDATE SET
-           connection_status = 'Connected',
-           encrypted_credentials = excluded.encrypted_credentials,
-           last_checked_at = datetime('now')`
-      ).run(newId('int'), decoded.uid, encryptCredential(tokenData.access_token));
+      await ensureDbReady();
+      await db
+        .prepare(
+          `INSERT INTO integrations (id, user_id, provider, connection_status, account_label, encrypted_credentials, last_checked_at)
+           VALUES (?, ?, 'instagram', 'Connected', 'Connected Professional Instagram Account', ?, datetime('now'))
+           ON CONFLICT(user_id, provider) DO UPDATE SET
+             connection_status = 'Connected',
+             encrypted_credentials = excluded.encrypted_credentials,
+             last_checked_at = datetime('now')`
+        )
+        .run(newId('int'), decoded.uid, encryptCredential(tokenData.access_token));
 
       renderPopupResult(res, 'instagram', true, 'Instagram Graph API connected successfully.');
     } catch {

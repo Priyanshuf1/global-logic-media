@@ -21,6 +21,7 @@ import type { Lead, PlaceSearchResult, SupportedCountry } from '../types';
 import { BUSINESS_CATEGORIES, SUPPORTED_COUNTRIES } from '../types';
 import { apiRequest } from '../lib/api';
 import { exportLeadsCsv, exportLeadsExcel, safeHref } from '../utils/exportHelpers';
+import { ProspectMap } from '../components/ProspectMap';
 
 interface FindLeadsPageProps {
   defaultCountry: SupportedCountry;
@@ -64,6 +65,8 @@ export const FindLeadsPage: React.FC<FindLeadsPageProps> = ({
   const [searchError, setSearchError] = useState('');
   const [searchNotice, setSearchNotice] = useState('');
   const [lastQuery, setLastQuery] = useState('');
+  const [searchSource, setSearchSource] = useState<'google_places' | 'openstreetmap' | ''>('');
+  const [serverMapCenter, setServerMapCenter] = useState<{ lat: number; lng: number } | null>(null);
   const [results, setResults] = useState<PlaceSearchResult[]>([]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [savingId, setSavingId] = useState<string | null>(null);
@@ -90,6 +93,7 @@ export const FindLeadsPage: React.FC<FindLeadsPageProps> = ({
 
   const handleCountryChange = (next: SupportedCountry) => {
     setCountry(next);
+    setServerMapCenter(null);
     const defaultCities: Record<SupportedCountry, string> = {
       UK: 'London',
       USA: 'New York',
@@ -108,6 +112,8 @@ export const FindLeadsPage: React.FC<FindLeadsPageProps> = ({
 
     try {
       const res = await apiRequest<{
+        source?: 'google_places' | 'openstreetmap';
+        mapCenter?: { lat: number; lng: number };
         query: string;
         totalReturned: number;
         uniqueCount: number;
@@ -132,13 +138,30 @@ export const FindLeadsPage: React.FC<FindLeadsPageProps> = ({
       });
 
       setLastQuery(res.query);
+      setSearchSource(res.source || 'google_places');
+      if (res.mapCenter) {
+        setServerMapCenter(res.mapCenter);
+      }
       setResults(res.results || []);
+      const sourceLabel =
+        res.source === 'openstreetmap'
+          ? 'OpenStreetMap directory (free tier)'
+          : 'authorised Google Places';
       const parts = [
-        `Found ${res.totalReturned} authorised Google Places result(s): ${res.uniqueCount} new, ${res.duplicateCount} already in your CRM.`,
+        `Found ${res.totalReturned} ${sourceLabel} result(s): ${res.uniqueCount} new, ${res.duplicateCount} already in your CRM.`,
       ];
+      if (
+        res.totalReturned === 0 &&
+        res.source === 'openstreetmap' &&
+        (Number(minRating) > 0 || Number(minReviews) > 0 || requireWebsite || requirePhone || postcode.trim())
+      ) {
+        parts.push(
+          'Free OpenStreetMap directory has no Google star ratings/reviews and fewer mapped phones/websites. Try unchecking Website/Phone filters, clearing Postcode, or setting Min Rating & Reviews to Any/0.'
+        );
+      }
       if (requireInstagram || requireLinkedIn) {
         parts.push(
-          'Note: Google Places API does not return social URLs directly; save leads and run Contact Enrichment to discover verified Instagram/LinkedIn links from public websites.'
+          'Save leads and run Contact Enrichment to discover verified Instagram/LinkedIn links from public websites.'
         );
       }
       if (res.maxPerQueryNote) {
@@ -147,7 +170,7 @@ export const FindLeadsPage: React.FC<FindLeadsPageProps> = ({
       setSearchNotice(parts.join(' '));
     } catch (err) {
       setResults([]);
-      setSearchError(err instanceof Error ? err.message : 'Unable to execute Google Places search.');
+      setSearchError(err instanceof Error ? err.message : 'Unable to execute business search.');
     } finally {
       setSearching(false);
     }
@@ -298,26 +321,29 @@ export const FindLeadsPage: React.FC<FindLeadsPageProps> = ({
     if (geoResults.length > 0 && geoResults[0].lat !== null && geoResults[0].lng !== null) {
       return { lat: geoResults[0].lat, lng: geoResults[0].lng };
     }
+    if (serverMapCenter) {
+      return serverMapCenter;
+    }
     return COUNTRY_CENTERS[country];
-  }, [geoResults, country]);
+  }, [geoResults, serverMapCenter, country]);
 
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
           <h2 className="text-xl font-bold tracking-tight text-slate-900 dark:text-white">
-            AI Google Lead Finder
+            Prospect Map &amp; Business Finder
           </h2>
           <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">
-            Discover verified local businesses via authorised Google Places API (New) across the UK, USA, UAE, and India.
+            Discover local businesses on a live interactive map across the UK, USA, UAE, and India.
           </p>
         </div>
         <button
           type="button"
           onClick={() => setManualOpen(true)}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-white dark:bg-[#0D1528] px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#14203A] self-start sm:self-auto"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#1f1d26] self-start sm:self-auto"
         >
-          <Plus className="h-3.5 w-3.5 text-violet-500" />
+          <Plus className="h-3.5 w-3.5 text-brand-500" />
           Add Verified Lead Manually
         </button>
       </div>
@@ -325,7 +351,7 @@ export const FindLeadsPage: React.FC<FindLeadsPageProps> = ({
       {/* Filter Panel */}
       <form
         onSubmit={handleSearch}
-        className="rounded-xl border border-slate-200 dark:border-[#1B2742] bg-white dark:bg-[#0D1528] p-5 space-y-4"
+        className="rounded-xl border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] p-5 space-y-4"
       >
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
           <div>
@@ -335,7 +361,7 @@ export const FindLeadsPage: React.FC<FindLeadsPageProps> = ({
             <select
               value={country}
               onChange={(e) => handleCountryChange(e.target.value as SupportedCountry)}
-              className="w-full rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#091022] px-3 py-2 text-sm text-slate-900 dark:text-white"
+              className="w-full rounded-lg border border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#16151a] px-3 py-2 text-sm text-slate-900 dark:text-white"
             >
               {SUPPORTED_COUNTRIES.map((c) => (
                 <option key={c.code} value={c.code}>
@@ -354,7 +380,7 @@ export const FindLeadsPage: React.FC<FindLeadsPageProps> = ({
               value={city}
               onChange={(e) => setCity(e.target.value)}
               placeholder="e.g. London, Austin, Dubai, Mumbai"
-              className="w-full rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#091022] px-3 py-2 text-sm text-slate-900 dark:text-white"
+              className="w-full rounded-lg border border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#16151a] px-3 py-2 text-sm text-slate-900 dark:text-white"
             />
           </div>
 
@@ -367,7 +393,7 @@ export const FindLeadsPage: React.FC<FindLeadsPageProps> = ({
               value={stateRegion}
               onChange={(e) => setStateRegion(e.target.value)}
               placeholder="Optional (e.g. Greater London, Texas)"
-              className="w-full rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#091022] px-3 py-2 text-sm text-slate-900 dark:text-white"
+              className="w-full rounded-lg border border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#16151a] px-3 py-2 text-sm text-slate-900 dark:text-white"
             />
           </div>
 
@@ -380,7 +406,7 @@ export const FindLeadsPage: React.FC<FindLeadsPageProps> = ({
               value={postcode}
               onChange={(e) => setPostcode(e.target.value)}
               placeholder="Optional (e.g. SW1A, 78701)"
-              className="w-full rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#091022] px-3 py-2 text-sm text-slate-900 dark:text-white"
+              className="w-full rounded-lg border border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#16151a] px-3 py-2 text-sm text-slate-900 dark:text-white"
             />
           </div>
 
@@ -391,7 +417,7 @@ export const FindLeadsPage: React.FC<FindLeadsPageProps> = ({
             <select
               value={category}
               onChange={(e) => setCategory(e.target.value)}
-              className="w-full rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#091022] px-3 py-2 text-sm text-slate-900 dark:text-white"
+              className="w-full rounded-lg border border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#16151a] px-3 py-2 text-sm text-slate-900 dark:text-white"
             >
               {BUSINESS_CATEGORIES.map((cat) => (
                 <option key={cat} value={cat}>
@@ -410,7 +436,7 @@ export const FindLeadsPage: React.FC<FindLeadsPageProps> = ({
               value={businessName}
               onChange={(e) => setBusinessName(e.target.value)}
               placeholder="Optional specific keyword"
-              className="w-full rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#091022] px-3 py-2 text-sm text-slate-900 dark:text-white"
+              className="w-full rounded-lg border border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#16151a] px-3 py-2 text-sm text-slate-900 dark:text-white"
             />
           </div>
 
@@ -422,7 +448,7 @@ export const FindLeadsPage: React.FC<FindLeadsPageProps> = ({
               <select
                 value={minRating}
                 onChange={(e) => setMinRating(e.target.value)}
-                className="w-full rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#091022] px-2.5 py-2 text-sm text-slate-900 dark:text-white"
+                className="w-full rounded-lg border border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#16151a] px-2.5 py-2 text-sm text-slate-900 dark:text-white"
               >
                 <option value="0">Any</option>
                 <option value="3.5">3.5+</option>
@@ -439,7 +465,7 @@ export const FindLeadsPage: React.FC<FindLeadsPageProps> = ({
                 min={0}
                 value={minReviews}
                 onChange={(e) => setMinReviews(e.target.value)}
-                className="w-full rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#091022] px-2.5 py-2 text-sm text-slate-900 dark:text-white tabular-nums"
+                className="w-full rounded-lg border border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#16151a] px-2.5 py-2 text-sm text-slate-900 dark:text-white tabular-nums"
               />
             </div>
           </div>
@@ -456,8 +482,8 @@ export const FindLeadsPage: React.FC<FindLeadsPageProps> = ({
                   onClick={() => setQuantity(q)}
                   className={`rounded-lg py-2 text-xs font-semibold tabular-nums border transition-colors ${
                     quantity === q
-                      ? 'border-violet-600 bg-violet-600 text-white'
-                      : 'border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#091022] text-slate-700 dark:text-slate-300 hover:border-violet-500/50'
+                      ? 'border-brand-600 bg-brand-600 text-white'
+                      : 'border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#16151a] text-slate-700 dark:text-slate-300 hover:border-brand-500/50'
                   }`}
                 >
                   {q}
@@ -468,14 +494,14 @@ export const FindLeadsPage: React.FC<FindLeadsPageProps> = ({
         </div>
 
         {/* Availability Toggles + Submit */}
-        <div className="flex flex-wrap items-center justify-between gap-4 pt-2 border-t border-slate-100 dark:border-[#16213B]">
+        <div className="flex flex-wrap items-center justify-between gap-4 pt-2 border-t border-slate-100 dark:border-[#1f1d26]">
           <div className="flex flex-wrap items-center gap-4 text-xs text-slate-600 dark:text-slate-300">
             <label className="inline-flex items-center gap-2 cursor-pointer">
               <input
                 type="checkbox"
                 checked={requireWebsite}
                 onChange={(e) => setRequireWebsite(e.target.checked)}
-                className="rounded border-slate-300 text-violet-600 focus:ring-violet-500"
+                className="rounded border-slate-300 text-brand-600 focus:ring-brand-500"
               />
               Website available
             </label>
@@ -484,7 +510,7 @@ export const FindLeadsPage: React.FC<FindLeadsPageProps> = ({
                 type="checkbox"
                 checked={requirePhone}
                 onChange={(e) => setRequirePhone(e.target.checked)}
-                className="rounded border-slate-300 text-violet-600 focus:ring-violet-500"
+                className="rounded border-slate-300 text-brand-600 focus:ring-brand-500"
               />
               Phone available
             </label>
@@ -493,7 +519,7 @@ export const FindLeadsPage: React.FC<FindLeadsPageProps> = ({
                 type="checkbox"
                 checked={requireInstagram}
                 onChange={(e) => setRequireInstagram(e.target.checked)}
-                className="rounded border-slate-300 text-violet-600 focus:ring-violet-500"
+                className="rounded border-slate-300 text-brand-600 focus:ring-brand-500"
               />
               Check Instagram after save
             </label>
@@ -502,7 +528,7 @@ export const FindLeadsPage: React.FC<FindLeadsPageProps> = ({
                 type="checkbox"
                 checked={requireLinkedIn}
                 onChange={(e) => setRequireLinkedIn(e.target.checked)}
-                className="rounded border-slate-300 text-violet-600 focus:ring-violet-500"
+                className="rounded border-slate-300 text-brand-600 focus:ring-brand-500"
               />
               Check LinkedIn after save
             </label>
@@ -511,10 +537,10 @@ export const FindLeadsPage: React.FC<FindLeadsPageProps> = ({
           <button
             type="submit"
             disabled={searching}
-            className="inline-flex items-center gap-2 rounded-lg bg-violet-600 hover:bg-violet-700 px-5 py-2.5 text-sm font-semibold text-white transition-colors disabled:opacity-50"
+            className="inline-flex items-center gap-2 rounded-lg bg-brand-600 hover:bg-brand-700 px-5 py-2.5 text-sm font-semibold text-white transition-colors disabled:opacity-50"
           >
             <Search className="h-4 w-4" />
-            {searching ? 'Searching Google Places...' : 'Search Verified Businesses'}
+            {searching ? 'Searching Businesses...' : 'Search Verified Businesses'}
           </button>
         </div>
       </form>
@@ -537,18 +563,23 @@ export const FindLeadsPage: React.FC<FindLeadsPageProps> = ({
       )}
 
       {/* Interactive Google Map Preview */}
-      <section className="rounded-xl border border-slate-200 dark:border-[#1B2742] bg-white dark:bg-[#0D1528] overflow-hidden">
-        <div className="flex items-center justify-between px-4 py-3 border-b border-slate-200 dark:border-[#1B2742]">
+      <section className="rounded-xl border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] overflow-hidden">
+        <div className="flex items-center justify-between px-4 py-3 border-b border-slate-200 dark:border-[#2a2832]">
           <div className="flex items-center gap-2 text-xs font-semibold text-slate-900 dark:text-white">
-            <MapPin className="h-4 w-4 text-violet-500" />
+            <MapPin className="h-4 w-4 text-brand-500" />
             <span>
               Prospect Location Map
               {lastQuery ? ` · ${lastQuery}` : ` · ${city || country}`}
             </span>
           </div>
-          <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-            {geoResults.length} mapped pin(s)
-          </span>
+          <div className="flex items-center gap-2">
+            <span className="rounded-full bg-[#FFFDF0] dark:bg-[#1a1820] border border-[#e2a000]/30 px-2 py-0.5 text-[10px] font-semibold text-slate-700 dark:text-amber-200">
+              {mapsBrowserKey ? 'Google Maps' : searchSource === 'openstreetmap' ? 'OpenStreetMap Live' : 'Interactive Map Ready'}
+            </span>
+            <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+              {geoResults.length} mapped pin(s)
+            </span>
+          </div>
         </div>
 
         <div className="h-[340px] w-full relative">
@@ -574,9 +605,9 @@ export const FindLeadsPage: React.FC<FindLeadsPageProps> = ({
                       onClick={() => setActivePinId(key)}
                     >
                       <Pin
-                        background={isSelected ? '#6D28D9' : place.already_saved ? '#10B981' : '#7C3AED'}
+                        background={isSelected ? '#a30000' : place.already_saved ? '#10B981' : '#e20001'}
                         glyphColor="#FFFFFF"
-                        borderColor="#1E1B4B"
+                        borderColor="#ffffff"
                       />
                     </AdvancedMarker>
                   );
@@ -584,22 +615,19 @@ export const FindLeadsPage: React.FC<FindLeadsPageProps> = ({
               </GoogleMap>
             </APIProvider>
           ) : (
-            <div className="h-full w-full flex flex-col items-center justify-center bg-slate-50 dark:bg-[#0A1122] p-6 text-center">
-              <MapPin className="h-7 w-7 text-violet-500 mb-2" />
-              <p className="text-sm font-semibold text-slate-900 dark:text-white">
-                Interactive Google Map Ready
-              </p>
-              <p className="mt-1 max-w-md text-xs text-slate-500 dark:text-slate-400">
-                Google Maps browser rendering requires <code className="font-mono">VITE_GOOGLE_MAPS_API_KEY</code>. Server-side Google Places Text Search still runs above when configured.
-              </p>
-            </div>
+            <ProspectMap
+              center={mapCenter}
+              results={geoResults}
+              activePinId={activePinId}
+              onSelectPin={setActivePinId}
+            />
           )}
         </div>
       </section>
 
       {/* Results Table & Bulk Actions */}
-      <section className="rounded-xl border border-slate-200 dark:border-[#1B2742] bg-white dark:bg-[#0D1528] overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 border-b border-slate-200 dark:border-[#1B2742]">
+      <section className="rounded-xl border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 border-b border-slate-200 dark:border-[#2a2832]">
           <div>
             <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
               Search Results ({results.length})
@@ -613,7 +641,7 @@ export const FindLeadsPage: React.FC<FindLeadsPageProps> = ({
               type="button"
               onClick={handleBulkSave}
               disabled={bulkSaving || selectedIds.size === 0}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 hover:bg-violet-700 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-40"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 hover:bg-brand-700 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-40"
             >
               <BookmarkPlus className="h-3.5 w-3.5" />
               {bulkSaving ? 'Saving...' : `Bulk Save (${selectedIds.size})`}
@@ -622,7 +650,7 @@ export const FindLeadsPage: React.FC<FindLeadsPageProps> = ({
               type="button"
               disabled={results.length === 0}
               onClick={() => exportLeadsCsv(results, `leadpilot-search-${country.toLowerCase()}.csv`)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-[#1E2C4A] px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#14203A] disabled:opacity-40"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-[#2a2832] px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#1f1d26] disabled:opacity-40"
             >
               <Download className="h-3.5 w-3.5" />
               Export CSV
@@ -631,7 +659,7 @@ export const FindLeadsPage: React.FC<FindLeadsPageProps> = ({
               type="button"
               disabled={results.length === 0}
               onClick={() => exportLeadsExcel(results, `leadpilot-search-${country.toLowerCase()}.xlsx`)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-[#1E2C4A] px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#14203A] disabled:opacity-40"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-[#2a2832] px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#1f1d26] disabled:opacity-40"
             >
               <FileSpreadsheet className="h-3.5 w-3.5" />
               Export Excel
@@ -652,7 +680,7 @@ export const FindLeadsPage: React.FC<FindLeadsPageProps> = ({
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead>
-                <tr className="border-b border-slate-200 dark:border-[#1B2742] bg-slate-50/70 dark:bg-[#0A1122] text-slate-500 dark:text-slate-400">
+                <tr className="border-b border-slate-200 dark:border-[#2a2832] bg-slate-50/70 dark:bg-[#0f0f13] text-slate-500 dark:text-slate-400">
                   <th className="py-3 pl-4 pr-2 w-8">
                     <input
                       type="checkbox"
@@ -664,7 +692,7 @@ export const FindLeadsPage: React.FC<FindLeadsPageProps> = ({
                           .filter((r) => !r.already_saved)
                           .every((r) => selectedIds.has(r.google_place_id || r.business_name))
                       }
-                      className="rounded border-slate-300 text-violet-600"
+                      className="rounded border-slate-300 text-brand-600"
                     />
                   </th>
                   <th className="py-3 px-3 font-medium">Business & Address</th>
@@ -674,7 +702,7 @@ export const FindLeadsPage: React.FC<FindLeadsPageProps> = ({
                   <th className="py-3 pl-3 pr-4 font-medium text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-[#16213B]">
+              <tbody className="divide-y divide-slate-100 dark:divide-[#1f1d26]">
                 {results.map((item) => {
                   const key = item.google_place_id || item.business_name;
                   const webHref = safeHref(item.website);
@@ -684,8 +712,8 @@ export const FindLeadsPage: React.FC<FindLeadsPageProps> = ({
                     <tr
                       key={key}
                       className={`${
-                        activePinId === key ? 'bg-violet-50/60 dark:bg-violet-950/20' : ''
-                      } hover:bg-slate-50 dark:hover:bg-[#111B33]`}
+                        activePinId === key ? 'bg-brand-50/60 dark:bg-brand-950/20' : ''
+                      } hover:bg-slate-50 dark:hover:bg-[#18161d]`}
                     >
                       <td className="py-3 pl-4 pr-2 align-top">
                         <input
@@ -694,7 +722,7 @@ export const FindLeadsPage: React.FC<FindLeadsPageProps> = ({
                           checked={selectedIds.has(key)}
                           onChange={() => toggleSelect(key)}
                           aria-label={`Select ${item.business_name}`}
-                          className="rounded border-slate-300 text-violet-600 disabled:opacity-30"
+                          className="rounded border-slate-300 text-brand-600 disabled:opacity-30"
                         />
                       </td>
                       <td className="py-3 px-3 align-top max-w-xs">
@@ -728,7 +756,7 @@ export const FindLeadsPage: React.FC<FindLeadsPageProps> = ({
                               href={webHref}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 text-violet-600 dark:text-violet-400 hover:underline"
+                              className="inline-flex items-center gap-1 text-brand-600 dark:text-brand-400 hover:underline"
                             >
                               <Globe className="h-3 w-3" /> Website
                             </a>
@@ -776,7 +804,7 @@ export const FindLeadsPage: React.FC<FindLeadsPageProps> = ({
                             type="button"
                             disabled={isBusy || item.already_saved}
                             onClick={() => saveResultAsLead(item, false, false)}
-                            className="rounded-lg border border-slate-200 dark:border-[#1E2C4A] px-2.5 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#172440] disabled:opacity-40"
+                            className="rounded-lg border border-slate-200 dark:border-[#2a2832] px-2.5 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1f1d26] disabled:opacity-40"
                           >
                             {item.already_saved ? 'Saved' : isBusy ? 'Saving...' : 'Save Lead'}
                           </button>
@@ -784,7 +812,7 @@ export const FindLeadsPage: React.FC<FindLeadsPageProps> = ({
                             type="button"
                             disabled={isBusy}
                             onClick={() => saveResultAsLead(item, false, true)}
-                            className="rounded-lg border border-slate-200 dark:border-[#1E2C4A] px-2.5 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#172440]"
+                            className="rounded-lg border border-slate-200 dark:border-[#2a2832] px-2.5 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1f1d26]"
                           >
                             Add to CRM
                           </button>
@@ -792,7 +820,7 @@ export const FindLeadsPage: React.FC<FindLeadsPageProps> = ({
                             type="button"
                             disabled={isBusy}
                             onClick={() => saveResultAsLead(item, true, false)}
-                            className="inline-flex items-center gap-1 rounded-lg bg-violet-600 hover:bg-violet-700 px-2.5 py-1 text-[11px] font-semibold text-white"
+                            className="inline-flex items-center gap-1 rounded-lg bg-brand-600 hover:bg-brand-700 px-2.5 py-1 text-[11px] font-semibold text-white"
                           >
                             <Sparkles className="h-3 w-3" />
                             AI Audit
@@ -816,7 +844,7 @@ export const FindLeadsPage: React.FC<FindLeadsPageProps> = ({
           aria-modal="true"
           aria-label="Add Verified Lead Manually"
         >
-          <div className="w-full max-w-lg rounded-xl border border-slate-200 dark:border-[#1E2C4A] bg-white dark:bg-[#0D1528] p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
+          <div className="w-full max-w-lg rounded-xl border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-base font-bold text-slate-900 dark:text-white">
                 Add Verified Business Lead
@@ -825,7 +853,7 @@ export const FindLeadsPage: React.FC<FindLeadsPageProps> = ({
                 type="button"
                 onClick={() => setManualOpen(false)}
                 aria-label="Close modal"
-                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-[#152038]"
+                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-[#1f1d26]"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -843,7 +871,7 @@ export const FindLeadsPage: React.FC<FindLeadsPageProps> = ({
                     value={manualForm.business_name}
                     onChange={(e) => setManualForm({ ...manualForm, business_name: e.target.value })}
                     placeholder="e.g. Harley Street Skin Studio"
-                    className="w-full rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#091022] px-3 py-2 text-sm text-slate-900 dark:text-white"
+                    className="w-full rounded-lg border border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#16151a] px-3 py-2 text-sm text-slate-900 dark:text-white"
                   />
                 </div>
                 <div>
@@ -853,7 +881,7 @@ export const FindLeadsPage: React.FC<FindLeadsPageProps> = ({
                   <select
                     value={manualForm.category}
                     onChange={(e) => setManualForm({ ...manualForm, category: e.target.value })}
-                    className="w-full rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#091022] px-3 py-2 text-sm text-slate-900 dark:text-white"
+                    className="w-full rounded-lg border border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#16151a] px-3 py-2 text-sm text-slate-900 dark:text-white"
                   >
                     {BUSINESS_CATEGORIES.map((c) => (
                       <option key={c} value={c}>
@@ -871,7 +899,7 @@ export const FindLeadsPage: React.FC<FindLeadsPageProps> = ({
                     onChange={(e) =>
                       setManualForm({ ...manualForm, country: e.target.value as SupportedCountry })
                     }
-                    className="w-full rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#091022] px-3 py-2 text-sm text-slate-900 dark:text-white"
+                    className="w-full rounded-lg border border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#16151a] px-3 py-2 text-sm text-slate-900 dark:text-white"
                   >
                     {SUPPORTED_COUNTRIES.map((c) => (
                       <option key={c.code} value={c.code}>
@@ -889,7 +917,7 @@ export const FindLeadsPage: React.FC<FindLeadsPageProps> = ({
                     value={manualForm.city}
                     onChange={(e) => setManualForm({ ...manualForm, city: e.target.value })}
                     placeholder="London"
-                    className="w-full rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#091022] px-3 py-2 text-sm text-slate-900 dark:text-white"
+                    className="w-full rounded-lg border border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#16151a] px-3 py-2 text-sm text-slate-900 dark:text-white"
                   />
                 </div>
                 <div>
@@ -901,7 +929,7 @@ export const FindLeadsPage: React.FC<FindLeadsPageProps> = ({
                     value={manualForm.website}
                     onChange={(e) => setManualForm({ ...manualForm, website: e.target.value })}
                     placeholder="https://..."
-                    className="w-full rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#091022] px-3 py-2 text-sm text-slate-900 dark:text-white"
+                    className="w-full rounded-lg border border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#16151a] px-3 py-2 text-sm text-slate-900 dark:text-white"
                   />
                 </div>
                 <div>
@@ -913,7 +941,7 @@ export const FindLeadsPage: React.FC<FindLeadsPageProps> = ({
                     value={manualForm.email}
                     onChange={(e) => setManualForm({ ...manualForm, email: e.target.value })}
                     placeholder="hello@business.co.uk"
-                    className="w-full rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#091022] px-3 py-2 text-sm text-slate-900 dark:text-white"
+                    className="w-full rounded-lg border border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#16151a] px-3 py-2 text-sm text-slate-900 dark:text-white"
                   />
                 </div>
                 <div>
@@ -925,7 +953,7 @@ export const FindLeadsPage: React.FC<FindLeadsPageProps> = ({
                     value={manualForm.phone}
                     onChange={(e) => setManualForm({ ...manualForm, phone: e.target.value })}
                     placeholder="+44 20 7946 0000"
-                    className="w-full rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#091022] px-3 py-2 text-sm text-slate-900 dark:text-white"
+                    className="w-full rounded-lg border border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#16151a] px-3 py-2 text-sm text-slate-900 dark:text-white"
                   />
                 </div>
                 <div>
@@ -937,7 +965,7 @@ export const FindLeadsPage: React.FC<FindLeadsPageProps> = ({
                     value={manualForm.instagram_url}
                     onChange={(e) => setManualForm({ ...manualForm, instagram_url: e.target.value })}
                     placeholder="https://instagram.com/..."
-                    className="w-full rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#091022] px-3 py-2 text-sm text-slate-900 dark:text-white"
+                    className="w-full rounded-lg border border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#16151a] px-3 py-2 text-sm text-slate-900 dark:text-white"
                   />
                 </div>
                 <div>
@@ -949,23 +977,23 @@ export const FindLeadsPage: React.FC<FindLeadsPageProps> = ({
                     value={manualForm.linkedin_url}
                     onChange={(e) => setManualForm({ ...manualForm, linkedin_url: e.target.value })}
                     placeholder="https://linkedin.com/company/..."
-                    className="w-full rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#091022] px-3 py-2 text-sm text-slate-900 dark:text-white"
+                    className="w-full rounded-lg border border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#16151a] px-3 py-2 text-sm text-slate-900 dark:text-white"
                   />
                 </div>
               </div>
 
-              <div className="flex justify-end gap-2 pt-3 border-t border-slate-200 dark:border-[#1B2742]">
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-200 dark:border-[#2a2832]">
                 <button
                   type="button"
                   onClick={() => setManualOpen(false)}
-                  className="rounded-lg border border-slate-200 dark:border-[#1E2C4A] px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-200"
+                  className="rounded-lg border border-slate-200 dark:border-[#2a2832] px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-200"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={manualSaving}
-                  className="rounded-lg bg-violet-600 hover:bg-violet-700 px-4 py-2 text-xs font-semibold text-white disabled:opacity-50"
+                  className="rounded-lg bg-brand-600 hover:bg-brand-700 px-4 py-2 text-xs font-semibold text-white disabled:opacity-50"
                 >
                   {manualSaving ? 'Saving...' : 'Save to My Leads'}
                 </button>

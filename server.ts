@@ -3,24 +3,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
 import { createServer as createViteServer } from 'vite';
-import { createApiRouter, registerOAuthCallbackRoutes } from './server/routes';
+import { createApp } from './server/app';
 
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
 
 async function startServer() {
-  const app = express();
-  app.set('trust proxy', 1);
-  app.use(express.json({ limit: '2mb' }));
-
-  // Mount API and OAuth callback routes
-  app.use('/api', createApiRouter());
-  registerOAuthCallbackRoutes(app);
-
-  // Health endpoint
-  app.get('/health', (_req, res) => {
-    res.json({ ok: true, service: 'leadpilot-ai' });
-  });
+  const app = createApp();
 
   if (!IS_PROD) {
     const vite = await createViteServer({

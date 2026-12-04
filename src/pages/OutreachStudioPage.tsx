@@ -107,7 +107,7 @@ export const OutreachStudioPage: React.FC<OutreachStudioPageProps> = ({
     setNotice('');
     setApprovedBeforeSend(false);
     try {
-      const res = await apiRequest<{ subject: string; body: string }>('/api/ai/outreach', {
+      const res = await apiRequest<{ subject: string; message_body?: string; body?: string }>('/api/ai/outreach', {
         method: 'POST',
         body: {
           leadId: selectedLead.id,
@@ -117,7 +117,7 @@ export const OutreachStudioPage: React.FC<OutreachStudioPageProps> = ({
         },
       });
       setSubject(res.subject || '');
-      setBody(res.body || '');
+      setBody(res.message_body || res.body || '');
       setNotice('AI draft generated. Review, edit if needed, and explicitly approve before sending.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not generate outreach draft.');
@@ -333,7 +333,7 @@ export const OutreachStudioPage: React.FC<OutreachStudioPageProps> = ({
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Left Composer */}
-        <section className="lg:col-span-8 rounded-xl border border-slate-200 dark:border-[#1B2742] bg-white dark:bg-[#0D1528] p-5 space-y-4">
+        <section className="lg:col-span-8 rounded-xl border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] p-5 space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div>
               <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
@@ -342,7 +342,7 @@ export const OutreachStudioPage: React.FC<OutreachStudioPageProps> = ({
               <select
                 value={selectedLeadId}
                 onChange={(e) => handleLeadChange(e.target.value)}
-                className="w-full rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#091022] px-3 py-2 text-sm text-slate-900 dark:text-white"
+                className="w-full rounded-lg border border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#16151a] px-3 py-2 text-sm text-slate-900 dark:text-white"
               >
                 <option value="">Choose a saved lead...</option>
                 {leads.map((l) => (
@@ -365,8 +365,8 @@ export const OutreachStudioPage: React.FC<OutreachStudioPageProps> = ({
                     onClick={() => setChannel(ch)}
                     className={`rounded-lg border px-2 py-2 text-[11px] font-semibold transition-colors truncate ${
                       channel === ch
-                        ? 'border-violet-600 bg-violet-600 text-white'
-                        : 'border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#091022] text-slate-700 dark:text-slate-300'
+                        ? 'border-brand-600 bg-brand-600 text-white'
+                        : 'border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#16151a] text-slate-700 dark:text-slate-300'
                     }`}
                   >
                     {ch === 'WhatsApp Business' ? 'WhatsApp' : ch}
@@ -382,7 +382,7 @@ export const OutreachStudioPage: React.FC<OutreachStudioPageProps> = ({
               <select
                 value={messageType}
                 onChange={(e) => setMessageType(e.target.value as MessageType)}
-                className="w-full rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#091022] px-3 py-2 text-sm text-slate-900 dark:text-white"
+                className="w-full rounded-lg border border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#16151a] px-3 py-2 text-sm text-slate-900 dark:text-white"
               >
                 {MESSAGE_TYPES.map((mt) => (
                   <option key={mt} value={mt}>
@@ -399,7 +399,7 @@ export const OutreachStudioPage: React.FC<OutreachStudioPageProps> = ({
               <select
                 value={tone}
                 onChange={(e) => setTone(e.target.value as ToneOption)}
-                className="w-full rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#091022] px-3 py-2 text-sm text-slate-900 dark:text-white"
+                className="w-full rounded-lg border border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#16151a] px-3 py-2 text-sm text-slate-900 dark:text-white"
               >
                 {TONE_OPTIONS.map((t) => (
                   <option key={t} value={t}>
@@ -421,7 +421,7 @@ export const OutreachStudioPage: React.FC<OutreachStudioPageProps> = ({
               type="button"
               onClick={handleGenerate}
               disabled={generating || !selectedLead}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 hover:bg-violet-700 px-4 py-2 text-xs font-semibold text-white transition-colors disabled:opacity-40"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 hover:bg-brand-700 px-4 py-2 text-xs font-semibold text-white transition-colors disabled:opacity-40"
             >
               <Sparkles className="h-3.5 w-3.5" />
               {generating ? 'Drafting with AI...' : body ? 'Regenerate Draft' : 'Generate AI Draft'}
@@ -435,7 +435,7 @@ export const OutreachStudioPage: React.FC<OutreachStudioPageProps> = ({
                   ? 'border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-300'
                   : compliance.requiresPriorConsent
                   ? 'border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300'
-                  : 'border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#0A1122] text-slate-600 dark:text-slate-300'
+                  : 'border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#0f0f13] text-slate-600 dark:text-slate-300'
               }`}
             >
               <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5" />
@@ -454,7 +454,7 @@ export const OutreachStudioPage: React.FC<OutreachStudioPageProps> = ({
                   value={recipientEmail}
                   onChange={(e) => setRecipientEmail(e.target.value)}
                   placeholder="contact@business.co.uk"
-                  className="w-full rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#091022] px-3 py-2 text-sm text-slate-900 dark:text-white"
+                  className="w-full rounded-lg border border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#16151a] px-3 py-2 text-sm text-slate-900 dark:text-white"
                 />
               </div>
               <div>
@@ -466,7 +466,7 @@ export const OutreachStudioPage: React.FC<OutreachStudioPageProps> = ({
                   value={subject}
                   onChange={(e) => setSubject(e.target.value)}
                   placeholder="Subject line..."
-                  className="w-full rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#091022] px-3 py-2 text-sm text-slate-900 dark:text-white"
+                  className="w-full rounded-lg border border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#16151a] px-3 py-2 text-sm text-slate-900 dark:text-white"
                 />
               </div>
             </div>
@@ -481,13 +481,13 @@ export const OutreachStudioPage: React.FC<OutreachStudioPageProps> = ({
               value={body}
               onChange={(e) => setBody(e.target.value)}
               placeholder="Generate an AI draft or write your outreach message..."
-              className="w-full rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#091022] px-3.5 py-2.5 text-sm leading-relaxed text-slate-900 dark:text-white"
+              className="w-full rounded-lg border border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#16151a] px-3.5 py-2.5 text-sm leading-relaxed text-slate-900 dark:text-white"
             />
           </div>
 
           {/* Live Personalised Preview */}
           {renderedBody && (
-            <div className="rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-50/70 dark:bg-[#091022] p-4 space-y-1.5">
+            <div className="rounded-lg border border-slate-200 dark:border-[#2a2832] bg-slate-50/70 dark:bg-[#16151a] p-4 space-y-1.5">
               <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                 Personalised Preview
               </p>
@@ -503,13 +503,13 @@ export const OutreachStudioPage: React.FC<OutreachStudioPageProps> = ({
           )}
 
           {/* Approval Gate & Actions */}
-          <div className="space-y-3 pt-2 border-t border-slate-100 dark:border-[#16213B]">
+          <div className="space-y-3 pt-2 border-t border-slate-100 dark:border-[#1f1d26]">
             <label className="flex items-start gap-2.5 text-xs text-slate-700 dark:text-slate-200 cursor-pointer">
               <input
                 type="checkbox"
                 checked={approvedBeforeSend}
                 onChange={(e) => setApprovedBeforeSend(e.target.checked)}
-                className="mt-0.5 rounded border-slate-300 text-violet-600 focus:ring-violet-500"
+                className="mt-0.5 rounded border-slate-300 text-brand-600 focus:ring-brand-500"
               />
               <span>
                 <span className="font-semibold">Approve Before Sending:</span> I have reviewed the message accuracy, verified the recipient is not suppressed, and authorise this outreach.
@@ -521,7 +521,7 @@ export const OutreachStudioPage: React.FC<OutreachStudioPageProps> = ({
                 type="button"
                 onClick={handleCopy}
                 disabled={!renderedBody}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-[#1E2C4A] px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#14203A] disabled:opacity-40"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-[#2a2832] px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#1f1d26] disabled:opacity-40"
               >
                 {copied ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
                 {copied ? 'Copied' : 'Copy Message'}
@@ -531,7 +531,7 @@ export const OutreachStudioPage: React.FC<OutreachStudioPageProps> = ({
                 type="button"
                 onClick={() => handleSaveDraftToCrm(approvedBeforeSend ? 'approved' : 'draft')}
                 disabled={!selectedLead || !renderedBody}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-[#1E2C4A] px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#14203A] disabled:opacity-40"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-[#2a2832] px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#1f1d26] disabled:opacity-40"
               >
                 <BookmarkPlus className="h-3.5 w-3.5" />
                 Save to CRM
@@ -544,7 +544,7 @@ export const OutreachStudioPage: React.FC<OutreachStudioPageProps> = ({
                       type="button"
                       onClick={handleSaveGmailDraft}
                       disabled={sendingGmail || !recipientEmail || !renderedBody}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-violet-500/40 bg-violet-500/10 px-3 py-2 text-xs font-semibold text-violet-700 dark:text-violet-300 hover:bg-violet-500/20 disabled:opacity-40"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-brand-500/40 bg-brand-500/10 px-3 py-2 text-xs font-semibold text-brand-700 dark:text-brand-300 hover:bg-brand-500/20 disabled:opacity-40"
                     >
                       <Mail className="h-3.5 w-3.5" />
                       Save Gmail Draft
@@ -559,7 +559,7 @@ export const OutreachStudioPage: React.FC<OutreachStudioPageProps> = ({
                         !renderedBody ||
                         (compliance !== null && !compliance.allowed)
                       }
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 hover:bg-violet-700 px-4 py-2 text-xs font-semibold text-white disabled:opacity-40"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 hover:bg-brand-700 px-4 py-2 text-xs font-semibold text-white disabled:opacity-40"
                     >
                       <Send className="h-3.5 w-3.5" />
                       Send via Gmail
@@ -577,7 +577,7 @@ export const OutreachStudioPage: React.FC<OutreachStudioPageProps> = ({
                       href={socialTargetUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-violet-500/40 bg-violet-500/10 px-3 py-2 text-xs font-semibold text-violet-700 dark:text-violet-300 hover:bg-violet-500/20"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-brand-500/40 bg-brand-500/10 px-3 py-2 text-xs font-semibold text-brand-700 dark:text-brand-300 hover:bg-brand-500/20"
                     >
                       Open {channel} Profile <ExternalLink className="h-3.5 w-3.5" />
                     </a>
@@ -586,7 +586,7 @@ export const OutreachStudioPage: React.FC<OutreachStudioPageProps> = ({
                     type="button"
                     onClick={() => handleSaveDraftToCrm('manual_logged')}
                     disabled={!selectedLead || !renderedBody || !approvedBeforeSend}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 hover:bg-violet-700 px-4 py-2 text-xs font-semibold text-white disabled:opacity-40"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 hover:bg-brand-700 px-4 py-2 text-xs font-semibold text-white disabled:opacity-40"
                   >
                     <CheckCircle2 className="h-3.5 w-3.5" />
                     Log Compliant Manual Send
@@ -600,7 +600,7 @@ export const OutreachStudioPage: React.FC<OutreachStudioPageProps> = ({
         {/* Right Sidebar: Templates & History */}
         <div className="lg:col-span-4 space-y-5">
           {/* Templates */}
-          <section className="rounded-xl border border-slate-200 dark:border-[#1B2742] bg-white dark:bg-[#0D1528] p-5 space-y-3">
+          <section className="rounded-xl border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] p-5 space-y-3">
             <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
               Reusable Templates
             </h3>
@@ -610,13 +610,13 @@ export const OutreachStudioPage: React.FC<OutreachStudioPageProps> = ({
                 value={templateName}
                 onChange={(e) => setTemplateName(e.target.value)}
                 placeholder="Save current draft as..."
-                className="flex-1 min-w-0 rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#091022] px-3 py-1.5 text-xs text-slate-900 dark:text-white"
+                className="flex-1 min-w-0 rounded-lg border border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#16151a] px-3 py-1.5 text-xs text-slate-900 dark:text-white"
               />
               <button
                 type="button"
                 onClick={handleSaveTemplate}
                 disabled={!templateName.trim() || !body.trim()}
-                className="rounded-lg bg-violet-600 hover:bg-violet-700 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-40"
+                className="rounded-lg bg-brand-600 hover:bg-brand-700 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-40"
               >
                 Save
               </button>
@@ -631,7 +631,7 @@ export const OutreachStudioPage: React.FC<OutreachStudioPageProps> = ({
                 {templates.map((tpl) => (
                   <li
                     key={tpl.id}
-                    className="rounded-lg border border-slate-100 dark:border-[#17233D] bg-slate-50 dark:bg-[#0A1122] px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                    className="rounded-lg border border-slate-100 dark:border-[#1f1d26] bg-slate-50 dark:bg-[#0f0f13] px-3 py-2 flex items-center justify-between gap-2 text-xs"
                   >
                     <button
                       type="button"
@@ -663,7 +663,7 @@ export const OutreachStudioPage: React.FC<OutreachStudioPageProps> = ({
           </section>
 
           {/* Recent Outreach History */}
-          <section className="rounded-xl border border-slate-200 dark:border-[#1B2742] bg-white dark:bg-[#0D1528] p-5 space-y-3">
+          <section className="rounded-xl border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] p-5 space-y-3">
             <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
               Recent Outreach Log ({history.length})
             </h3>
@@ -672,7 +672,7 @@ export const OutreachStudioPage: React.FC<OutreachStudioPageProps> = ({
                 Saved drafts and sent outreach messages appear here.
               </p>
             ) : (
-              <ul className="divide-y divide-slate-100 dark:divide-[#16213B] text-xs max-h-96 overflow-y-auto">
+              <ul className="divide-y divide-slate-100 dark:divide-[#1f1d26] text-xs max-h-96 overflow-y-auto">
                 {history.slice(0, 10).map((m) => (
                   <li key={m.id} className="py-2.5 space-y-0.5">
                     <div className="flex items-center justify-between gap-2">
@@ -684,7 +684,7 @@ export const OutreachStudioPage: React.FC<OutreachStudioPageProps> = ({
                           m.approval_status === 'sent' || m.approval_status === 'manual_logged'
                             ? 'text-emerald-600 dark:text-emerald-400'
                             : m.approval_status === 'approved'
-                            ? 'text-violet-600 dark:text-violet-400'
+                            ? 'text-brand-600 dark:text-brand-400'
                             : 'text-slate-500 dark:text-slate-400'
                         }`}
                       >

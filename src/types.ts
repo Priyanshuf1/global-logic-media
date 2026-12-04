@@ -10,7 +10,8 @@ export type NavSection =
   | 'proposals'
   | 'analytics'
   | 'integrations'
-  | 'settings';
+  | 'settings'
+  | 'admin';
 
 export type SupportedCountry = 'UK' | 'USA' | 'UAE' | 'India';
 
@@ -102,17 +103,36 @@ export type ToneOption = (typeof TONE_OPTIONS)[number];
 
 export type SubscriberType = 'corporate' | 'sole_trader' | 'individual' | 'unknown';
 
+export type UserRole = 'super_admin' | 'admin' | 'member';
+export type AccessStatus = 'active' | 'pending' | 'suspended';
+
 export interface UserProfile {
   id: string;
   full_name: string;
   email: string;
   company_name: string;
-  role: 'owner' | 'admin' | 'member';
+  role: UserRole;
+  access_status: AccessStatus;
+  allowed_sections: NavSection[] | null;
   email_verified: boolean;
   auth_provider: 'email' | 'google';
   data_retention_days: number;
   default_country: SupportedCountry;
+  last_login_at?: string;
   created_at: string;
+}
+
+export interface AdminUserRecord extends UserProfile {
+  approved_by: string;
+  approved_at: string;
+  active_sessions?: number;
+}
+
+export type RegistrationMode = 'approval_required' | 'invite_only';
+
+export interface AuthSystemStatus {
+  needsSuperAdminSetup: boolean;
+  registrationMode: RegistrationMode;
 }
 
 export interface Lead {

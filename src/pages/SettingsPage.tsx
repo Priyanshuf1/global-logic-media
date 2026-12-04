@@ -138,7 +138,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         {/* Profile Form */}
         <form
           onSubmit={handleSaveProfile}
-          className="lg:col-span-7 rounded-xl border border-slate-200 dark:border-[#1B2742] bg-white dark:bg-[#0D1528] p-5 space-y-4"
+          className="lg:col-span-7 rounded-xl border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] p-5 space-y-4"
         >
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
@@ -159,7 +159,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 required
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
-                className="w-full rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#091022] px-3 py-2 text-sm text-slate-900 dark:text-white"
+                className="w-full rounded-lg border border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#16151a] px-3 py-2 text-sm text-slate-900 dark:text-white"
               />
             </div>
 
@@ -171,7 +171,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 type="text"
                 value={companyName}
                 onChange={(e) => setCompanyName(e.target.value)}
-                className="w-full rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#091022] px-3 py-2 text-sm text-slate-900 dark:text-white"
+                className="w-full rounded-lg border border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#16151a] px-3 py-2 text-sm text-slate-900 dark:text-white"
               />
             </div>
 
@@ -184,7 +184,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   type="email"
                   disabled
                   value={user.email}
-                  className="flex-1 min-w-0 rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-100 dark:bg-[#080E1D] px-3 py-2 text-sm text-slate-500 dark:text-slate-400"
+                  className="flex-1 min-w-0 rounded-lg border border-slate-200 dark:border-[#2a2832] bg-slate-100 dark:bg-[#09090b] px-3 py-2 text-sm text-slate-500 dark:text-slate-400"
                 />
                 {user.email_verified ? (
                   <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 shrink-0">
@@ -195,7 +195,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     type="button"
                     onClick={handleVerifyEmail}
                     disabled={verifying}
-                    className="rounded-lg border border-violet-500/40 bg-violet-500/10 px-2.5 py-2 text-xs font-medium text-violet-700 dark:text-violet-300 shrink-0"
+                    className="rounded-lg border border-brand-500/40 bg-brand-500/10 px-2.5 py-2 text-xs font-medium text-brand-700 dark:text-brand-300 shrink-0"
                   >
                     {verifying ? '...' : 'Verify'}
                   </button>
@@ -210,7 +210,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               <select
                 value={defaultCountry}
                 onChange={(e) => setDefaultCountry(e.target.value as SupportedCountry)}
-                className="w-full rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#091022] px-3 py-2 text-sm text-slate-900 dark:text-white"
+                className="w-full rounded-lg border border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#16151a] px-3 py-2 text-sm text-slate-900 dark:text-white"
               >
                 {SUPPORTED_COUNTRIES.map((c) => (
                   <option key={c.code} value={c.code}>
@@ -230,7 +230,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 max={1825}
                 value={retentionDays}
                 onChange={(e) => setRetentionDays(e.target.value)}
-                className="w-full rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#091022] px-3 py-2 text-sm text-slate-900 dark:text-white tabular-nums"
+                className="w-full rounded-lg border border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#16151a] px-3 py-2 text-sm text-slate-900 dark:text-white tabular-nums"
               />
             </div>
 
@@ -241,7 +241,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               <button
                 type="button"
                 onClick={onToggleTheme}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#091022] px-3 py-2 text-sm font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#14203A]"
+                className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#16151a] px-3 py-2 text-sm font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1f1d26]"
               >
                 {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
                 <span>Current: {theme === 'dark' ? 'Dark Navy' : 'Light'} (Switch)</span>
@@ -249,11 +249,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             </div>
           </div>
 
-          <div className="flex justify-end pt-2 border-t border-slate-100 dark:border-[#16213B]">
+          <div className="flex justify-end pt-2 border-t border-slate-100 dark:border-[#1f1d26]">
             <button
               type="submit"
               disabled={saving}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 hover:bg-violet-700 px-4 py-2 text-xs font-semibold text-white disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 hover:bg-brand-700 px-4 py-2 text-xs font-semibold text-white disabled:opacity-50"
             >
               <Save className="h-3.5 w-3.5" />
               {saving ? 'Saving...' : 'Save Settings'}
@@ -262,10 +262,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         </form>
 
         {/* GDPR & DNC Controls */}
-        <section className="lg:col-span-5 rounded-xl border border-slate-200 dark:border-[#1B2742] bg-white dark:bg-[#0D1528] p-5 space-y-4">
+        <section className="lg:col-span-5 rounded-xl border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] p-5 space-y-4">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <ShieldCheck className="h-4 w-4 text-violet-500" />
+              <ShieldCheck className="h-4 w-4 text-brand-500" />
               <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
                 GDPR & Suppression Controls
               </h3>
@@ -273,7 +273,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             <button
               type="button"
               onClick={handleExportAllData}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-[#1E2C4A] px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#14203A]"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-[#2a2832] px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#1f1d26]"
             >
               <Download className="h-3.5 w-3.5" />
               Export All JSON
@@ -289,7 +289,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 No contacts suppressed yet. Leads who opt out or are marked Do Not Contact appear here and are blocked from Gmail sends and new campaigns.
               </p>
             ) : (
-              <ul className="divide-y divide-slate-100 dark:divide-[#16213B] rounded-lg border border-slate-200 dark:border-[#1E2C4A] max-h-56 overflow-y-auto text-xs">
+              <ul className="divide-y divide-slate-100 dark:divide-[#1f1d26] rounded-lg border border-slate-200 dark:border-[#2a2832] max-h-56 overflow-y-auto text-xs">
                 {dncRecords.map((rec) => (
                   <li key={rec.id} className="px-3 py-2 flex items-center justify-between gap-2">
                     <div className="min-w-0">
@@ -317,8 +317,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       </div>
 
       {/* Compliance & Legal Center */}
-      <section className="rounded-xl border border-slate-200 dark:border-[#1B2742] bg-white dark:bg-[#0D1528] p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-[#1B2742] pb-3">
+      <section className="rounded-xl border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-[#2a2832] pb-3">
           <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
             Legal & Data Protection Documentation
           </h3>
@@ -336,8 +336,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 onClick={() => setLegalTab(tab.id)}
                 className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
                   legalTab === tab.id
-                    ? 'bg-violet-600 text-white'
-                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#14203A]'
+                    ? 'bg-brand-600 text-white'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#1f1d26]'
                 }`}
               >
                 {tab.label}

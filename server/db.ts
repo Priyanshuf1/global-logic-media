@@ -1,35 +1,170 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import Database from 'better-sqlite3';
+import { DatabaseSync } from 'node:sqlite';
+import { createClient, type Client as LibsqlClient, type InValue } from '@libsql/client/web';
 import { hashPassword } from './security';
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
-if (!fs.existsSync(DATA_DIR)) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
+type SqlParam = string | number | bigint | Uint8Array | null;
+
+function normalizeArgs(params: unknown[]): SqlParam[] {
+  return params.map((p) => {
+    if (p === undefined || p === null) return null;
+    if (typeof p === 'boolean') return p ? 1 : 0;
+    if (
+      typeof p === 'string' ||
+      typeof p === 'number' ||
+      typeof p === 'bigint' ||
+      p instanceof Uint8Array
+    ) {
+      return p;
+    }
+    return String(p);
+  });
 }
 
-const DB_PATH = path.join(DATA_DIR, 'leadpilot.db');
+function getTursoConfig(): { url: string; authToken?: string } | null {
+  const url = (
+    process.env.TURSO_DATABASE_URL ||
+    process.env.LIBSQL_URL ||
+    process.env.STORAGE_TURSO_DATABASE_URL ||
+    ''
+  ).trim();
+  if (!url) return null;
+  const authToken = (
+    process.env.TURSO_AUTH_TOKEN ||
+    process.env.LIBSQL_AUTH_TOKEN ||
+    process.env.STORAGE_TURSO_AUTH_TOKEN ||
+    ''
+  ).trim();
+  return { url, authToken: authToken || undefined };
+}
 
-export const db = new Database(DB_PATH);
-db.pragma('journal_mode = WAL');
-db.pragma('foreign_keys = ON');
+let tursoClient: LibsqlClient | null = null;
+let localSqlite: DatabaseSync | null = null;
 
-export function initDatabase() {
-  db.exec(`
+function getLocalDbPath(): string {
+  if (process.env.VERCEL === '1') {
+    return '/tmp/leadpilot.db';
+  }
+  const dataDir = path.resolve(process.cwd(), 'data');
+  if (!fs.existsSync(dataDir)) {
+    fs.mkdirSync(dataDir, { recursive: true });
+  }
+  return path.join(dataDir, 'leadpilot.db');
+}
+
+function getBackend(): { kind: 'turso'; client: LibsqlClient } | { kind: 'sqlite'; sqlite: DatabaseSync } {
+  const turso = getTursoConfig();
+  if (turso) {
+    if (!tursoClient) {
+      tursoClient = createClient({
+        url: turso.url,
+        authToken: turso.authToken,
+      });
+    }
+    return { kind: 'turso', client: tursoClient };
+  }
+  if (!localSqlite) {
+    const dbPath = getLocalDbPath();
+    localSqlite = new DatabaseSync(dbPath);
+    localSqlite.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
+  }
+  return { kind: 'sqlite', sqlite: localSqlite };
+}
+
+export function getDatabaseStatus(): {
+  mode: 'turso' | 'local-sqlite' | 'vercel-tmp-sqlite';
+  persistent: boolean;
+} {
+  if (getTursoConfig()) {
+    return { mode: 'turso', persistent: true };
+  }
+  if (process.env.VERCEL === '1') {
+    return { mode: 'vercel-tmp-sqlite', persistent: false };
+  }
+  return { mode: 'local-sqlite', persistent: true };
+}
+
+export interface PreparedStatement {
+  get: <T = Record<string, unknown>>(...params: unknown[]) => Promise<T | undefined>;
+  all: <T = Record<string, unknown>>(...params: unknown[]) => Promise<T[]>;
+  run: (...params: unknown[]) => Promise<{ changes: number }>;
+}
+
+export const db = {
+  prepare(sql: string): PreparedStatement {
+    return {
+      async get<T = Record<string, unknown>>(...params: unknown[]): Promise<T | undefined> {
+        await ensureDbReady();
+        const args = normalizeArgs(params);
+        const backend = getBackend();
+        if (backend.kind === 'turso') {
+          const res = await backend.client.execute({ sql, args: args as InValue[] });
+          const row = res.rows[0];
+          return row ? ({ ...row } as unknown as T) : undefined;
+        }
+        const row = backend.sqlite.prepare(sql).get(...args);
+        return row ? ({ ...(row as Record<string, unknown>) } as T) : undefined;
+      },
+      async all<T = Record<string, unknown>>(...params: unknown[]): Promise<T[]> {
+        await ensureDbReady();
+        const args = normalizeArgs(params);
+        const backend = getBackend();
+        if (backend.kind === 'turso') {
+          const res = await backend.client.execute({ sql, args: args as InValue[] });
+          return res.rows.map((r) => ({ ...r }) as unknown as T);
+        }
+        const rows = backend.sqlite.prepare(sql).all(...args) as Array<Record<string, unknown>>;
+        return rows.map((r) => ({ ...r }) as unknown as T);
+      },
+      async run(...params: unknown[]): Promise<{ changes: number }> {
+        await ensureDbReady();
+        const args = normalizeArgs(params);
+        const backend = getBackend();
+        if (backend.kind === 'turso') {
+          const res = await backend.client.execute({ sql, args: args as InValue[] });
+          return { changes: res.rowsAffected ?? 0 };
+        }
+        const info = backend.sqlite.prepare(sql).run(...args);
+        return { changes: Number(info.changes ?? 0) };
+      },
+    };
+  },
+};
+
+const SCHEMA_SQL = `
     CREATE TABLE IF NOT EXISTS profiles (
       id TEXT PRIMARY KEY,
       full_name TEXT NOT NULL,
       email TEXT NOT NULL UNIQUE,
       password_hash TEXT DEFAULT '',
       company_name TEXT DEFAULT '',
-      role TEXT NOT NULL DEFAULT 'owner',
+      role TEXT NOT NULL DEFAULT 'member',
+      access_status TEXT NOT NULL DEFAULT 'pending',
+      allowed_sections TEXT DEFAULT NULL,
+      approved_by TEXT DEFAULT '',
+      approved_at TEXT DEFAULT '',
+      last_login_at TEXT DEFAULT '',
       email_verified INTEGER NOT NULL DEFAULT 0,
       auth_provider TEXT NOT NULL DEFAULT 'email',
       firebase_uid TEXT DEFAULT '',
       data_retention_days INTEGER NOT NULL DEFAULT 365,
       default_country TEXT NOT NULL DEFAULT 'UK',
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS app_settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS auth_attempts (
+      key TEXT PRIMARY KEY,
+      failures INTEGER NOT NULL DEFAULT 0,
+      locked_until TEXT DEFAULT '',
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
     CREATE TABLE IF NOT EXISTS sessions (
@@ -248,7 +383,70 @@ export function initDatabase() {
       status TEXT NOT NULL DEFAULT 'scheduled',
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
-  `);
+`;
+
+let initPromise: Promise<void> | null = null;
+
+export async function initDatabase(): Promise<void> {
+  const backend = getBackend();
+  const runSql = async (sql: string) => {
+    if (backend.kind === 'turso') {
+      await backend.client.execute(sql);
+    } else {
+      backend.sqlite.exec(sql);
+    }
+  };
+
+  if (backend.kind === 'turso') {
+    await backend.client.executeMultiple(SCHEMA_SQL);
+  } else {
+    backend.sqlite.exec(SCHEMA_SQL);
+  }
+
+  // Safe idempotent column migrations for existing databases
+  let existingCols = new Set<string>();
+  if (backend.kind === 'turso') {
+    const res = await backend.client.execute(`PRAGMA table_info(profiles)`);
+    existingCols = new Set(res.rows.map((r) => String(r.name)));
+  } else {
+    const rows = backend.sqlite.prepare(`PRAGMA table_info(profiles)`).all() as Array<{
+      name: string;
+    }>;
+    existingCols = new Set(rows.map((r) => r.name));
+  }
+
+  const alterStatements: Array<[string, string]> = [
+    ['access_status', `ALTER TABLE profiles ADD COLUMN access_status TEXT NOT NULL DEFAULT 'active'`],
+    ['allowed_sections', `ALTER TABLE profiles ADD COLUMN allowed_sections TEXT DEFAULT NULL`],
+    ['approved_by', `ALTER TABLE profiles ADD COLUMN approved_by TEXT DEFAULT ''`],
+    ['approved_at', `ALTER TABLE profiles ADD COLUMN approved_at TEXT DEFAULT ''`],
+    ['last_login_at', `ALTER TABLE profiles ADD COLUMN last_login_at TEXT DEFAULT ''`],
+  ];
+
+  for (const [col, stmt] of alterStatements) {
+    if (!existingCols.has(col)) {
+      await runSql(stmt);
+    }
+  }
+
+  // Default access control policy: strict invite-only (only Super Admin-provisioned accounts can sign in)
+  await runSql(
+    `INSERT OR IGNORE INTO app_settings (key, value) VALUES ('registration_mode', 'invite_only')`
+  );
+
+  // Lock down legacy open demo account so unauthenticated demo credentials cannot bypass member access
+  await runSql(`UPDATE profiles SET access_status = 'suspended' WHERE id = 'usr_demo_workspace'`);
+  await runSql(`DELETE FROM sessions WHERE user_id = 'usr_demo_workspace'`);
+}
+
+export async function ensureDbReady(): Promise<void> {
+  if (!initPromise) {
+    initPromise = initDatabase().catch((err) => {
+      initPromise = null;
+      throw err;
+    });
+  }
+  return initPromise;
 }
 
 export function newId(prefix = ''): string {
@@ -256,22 +454,28 @@ export function newId(prefix = ''): string {
   return prefix ? `${prefix}_${raw}` : raw;
 }
 
-export function logActivity(userId: string, leadId: string | null, activityType: string, description: string) {
-  db.prepare(
-    `INSERT INTO activities (id, user_id, lead_id, activity_type, description) VALUES (?, ?, ?, ?, ?)`
-  ).run(newId('act'), userId, leadId, activityType, description);
+export async function logActivity(
+  userId: string,
+  leadId: string | null,
+  activityType: string,
+  description: string
+): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO activities (id, user_id, lead_id, activity_type, description) VALUES (?, ?, ?, ?, ?)`
+    )
+    .run(newId('act'), userId, leadId, activityType, description);
 
   if (leadId) {
-    db.prepare(`UPDATE leads SET last_activity_at = datetime('now') WHERE id = ? AND user_id = ?`).run(
-      leadId,
-      userId
-    );
+    await db
+      .prepare(`UPDATE leads SET last_activity_at = datetime('now') WHERE id = ? AND user_id = ?`)
+      .run(leadId, userId);
   }
 }
 
-export function ensureDemoWorkspace(): string {
+export async function ensureDemoWorkspace(): Promise<string> {
   const demoEmail = 'demo@leadpilot.ai';
-  const existing = db.prepare(`SELECT id FROM profiles WHERE email = ?`).get(demoEmail) as
+  const existing = (await db.prepare(`SELECT id FROM profiles WHERE email = ?`).get(demoEmail)) as
     | { id: string }
     | undefined;
 
@@ -280,16 +484,18 @@ export function ensureDemoWorkspace(): string {
   }
 
   const userId = 'usr_demo_workspace';
-  db.prepare(
-    `INSERT INTO profiles (id, full_name, email, password_hash, company_name, role, email_verified, auth_provider, default_country)
-     VALUES (?, ?, ?, ?, ?, 'owner', 1, 'email', 'UK')`
-  ).run(
-    userId,
-    'Hannah Reid',
-    demoEmail,
-    hashPassword('LeadPilotDemo!2026'),
-    'Northstar Growth Studio'
-  );
+  await db
+    .prepare(
+      `INSERT INTO profiles (id, full_name, email, password_hash, company_name, role, email_verified, auth_provider, default_country)
+       VALUES (?, ?, ?, ?, ?, 'owner', 1, 'email', 'UK')`
+    )
+    .run(
+      userId,
+      'Hannah Reid',
+      demoEmail,
+      hashPassword('LeadPilotDemo!2026'),
+      'Northstar Growth Studio'
+    );
 
   const seedLeads = [
     {
@@ -566,27 +772,64 @@ export function ensureDemoWorkspace(): string {
       main_opportunity, suggested_service, recommended_next_action, lead_status,
       estimated_deal_value, subscriber_type, notes, followup_date
     ) VALUES (
-      @id, @user_id, @business_name, @category, @country, @state_region, @city, @postcode, @address,
-      @phone, @email, @website, @instagram_url, @linkedin_url, @owner_name, @google_place_id, @source_url,
-      @google_rating, @review_count, @opening_hours, @lat, @lng, @lead_score, @score_explanation,
-      @main_opportunity, @suggested_service, @recommended_next_action, @lead_status,
-      @estimated_deal_value, @subscriber_type, @notes, @followup_date
+      ?, ?, ?, ?, ?, ?, ?, ?, ?,
+      ?, ?, ?, ?, ?, ?, ?, ?,
+      ?, ?, ?, ?, ?, ?, ?,
+      ?, ?, ?, ?,
+      ?, ?, ?, ?
     )
   `);
 
   for (const l of seedLeads) {
-    insertLead.run({ ...l, user_id: userId });
+    await insertLead.run(
+      l.id,
+      userId,
+      l.business_name,
+      l.category,
+      l.country,
+      l.state_region,
+      l.city,
+      l.postcode,
+      l.address,
+      l.phone,
+      l.email,
+      l.website,
+      l.instagram_url,
+      l.linkedin_url,
+      l.owner_name,
+      l.google_place_id,
+      l.source_url,
+      l.google_rating,
+      l.review_count,
+      l.opening_hours,
+      l.lat,
+      l.lng,
+      l.lead_score,
+      l.score_explanation,
+      l.main_opportunity,
+      l.suggested_service,
+      l.recommended_next_action,
+      l.lead_status,
+      l.estimated_deal_value,
+      l.subscriber_type,
+      l.notes,
+      l.followup_date
+    );
     if (l.email) {
-      db.prepare(
-        `INSERT INTO lead_contacts (id, lead_id, contact_type, contact_value, source_url, verification_status)
-         VALUES (?, ?, 'email', ?, ?, 'syntax_valid')`
-      ).run(newId('cnt'), l.id, l.email, `${l.website}/contact`);
+      await db
+        .prepare(
+          `INSERT INTO lead_contacts (id, lead_id, contact_type, contact_value, source_url, verification_status)
+           VALUES (?, ?, 'email', ?, ?, 'syntax_valid')`
+        )
+        .run(newId('cnt'), l.id, l.email, `${l.website}/contact`);
     }
     if (l.phone) {
-      db.prepare(
-        `INSERT INTO lead_contacts (id, lead_id, contact_type, contact_value, source_url, verification_status)
-         VALUES (?, ?, 'phone', ?, ?, 'verified')`
-      ).run(newId('cnt'), l.id, l.phone, l.source_url);
+      await db
+        .prepare(
+          `INSERT INTO lead_contacts (id, lead_id, contact_type, contact_value, source_url, verification_status)
+           VALUES (?, ?, 'phone', ?, ?, 'verified')`
+        )
+        .run(newId('cnt'), l.id, l.phone, l.source_url);
     }
   }
 
@@ -598,7 +841,7 @@ export function ensureDemoWorkspace(): string {
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
-  insertAudit.run(
+  await insertAudit.run(
     newId('aud'),
     'lead_uk_1',
     'website',
@@ -613,7 +856,7 @@ export function ensureDemoWorkspace(): string {
     88,
     1
   );
-  insertAudit.run(
+  await insertAudit.run(
     newId('aud'),
     'lead_uk_1',
     'social',
@@ -628,7 +871,7 @@ export function ensureDemoWorkspace(): string {
     72,
     0
   );
-  insertAudit.run(
+  await insertAudit.run(
     newId('aud'),
     'lead_uk_2',
     'growth',
@@ -645,34 +888,38 @@ export function ensureDemoWorkspace(): string {
   );
 
   // Seed outreach messages
-  db.prepare(`
-    INSERT INTO outreach_messages (id, lead_id, channel, message_type, tone, subject, message_body, approval_status, sent_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(
-    newId('msg'),
-    'lead_uk_1',
-    'Email',
-    'First contact message',
-    'Consultative',
-    'A few consultation conversion ideas for Kensington Aesthetics & Skin Clinic',
-    'Hi Dr. Claire Bennett,\n\nI came across Kensington Aesthetics & Skin Clinic and explored your online presence.\n\nI noticed a clear opportunity to increase direct consultation bookings by bringing your skin assessment CTA above the fold and pairing it with short-form practitioner Reels.\n\nI put together a brief 3-point audit tailored to your South Kensington clinic. Would you be open to a quick 15-minute conversation this week?\n\nBest regards,\nHannah Reid\nNorthstar Growth Studio',
-    'sent',
-    new Date(Date.now() - 86400000 * 2).toISOString()
-  );
-  db.prepare(`
-    INSERT INTO outreach_messages (id, lead_id, channel, message_type, tone, subject, message_body, approval_status, sent_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(
-    newId('msg'),
-    'lead_in_1',
-    'Instagram',
-    'First contact message',
-    'Friendly',
-    '',
-    'Hi Ananya, loved seeing Bandra Botanicals\' work in Bandra West! We noticed your website booking flow takes a few extra taps on mobile and had 2 quick Reels + booking ideas for the upcoming bridal season. Happy to share a quick 2-minute summary if useful?',
-    'approved',
-    null
-  );
+  await db
+    .prepare(`
+      INSERT INTO outreach_messages (id, lead_id, channel, message_type, tone, subject, message_body, approval_status, sent_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `)
+    .run(
+      newId('msg'),
+      'lead_uk_1',
+      'Email',
+      'First contact message',
+      'Consultative',
+      'A few consultation conversion ideas for Kensington Aesthetics & Skin Clinic',
+      'Hi Dr. Claire Bennett,\n\nI came across Kensington Aesthetics & Skin Clinic and explored your online presence.\n\nI noticed a clear opportunity to increase direct consultation bookings by bringing your skin assessment CTA above the fold and pairing it with short-form practitioner Reels.\n\nI put together a brief 3-point audit tailored to your South Kensington clinic. Would you be open to a quick 15-minute conversation this week?\n\nBest regards,\nHannah Reid\nNorthstar Growth Studio',
+      'sent',
+      new Date(Date.now() - 86400000 * 2).toISOString()
+    );
+  await db
+    .prepare(`
+      INSERT INTO outreach_messages (id, lead_id, channel, message_type, tone, subject, message_body, approval_status, sent_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `)
+    .run(
+      newId('msg'),
+      'lead_in_1',
+      'Instagram',
+      'First contact message',
+      'Friendly',
+      '',
+      'Hi Ananya, loved seeing Bandra Botanicals\' work in Bandra West! We noticed your website booking flow takes a few extra taps on mobile and had 2 quick Reels + booking ideas for the upcoming bridal season. Happy to share a quick 2-minute summary if useful?',
+      'approved',
+      null
+    );
 
   // Seed campaign
   const campId = newId('cmp');
@@ -682,110 +929,128 @@ export function ensureDemoWorkspace(): string {
     { day: 7, title: 'Share a useful marketing observation', message_type: 'Value-based follow-up', subject: 'Quick mobile conversion observation for [Business Name]', body: 'Hi [Name],\n\nOne quick note after looking at [Business Website]: [Suggested Solution] typically lifts local enquiry conversion without increasing ad spend.\n\nLet me know if you\'d like the full audit notes.\n\nBest,\n[Your Name]' },
     { day: 14, title: 'Final polite follow-up', message_type: 'Final follow-up', subject: 'Closing the loop — [Business Name]', body: 'Hi [Name],\n\nI won\'t clutter your inbox further—if strengthening [Industry] lead generation becomes a priority later this quarter, feel free to reply anytime.\n\nWishing you a great quarter,\n[Your Name]' },
   ];
-  db.prepare(`
-    INSERT INTO campaigns (id, user_id, campaign_name, channel, status, require_manual_approval, stop_on_reply, stop_on_opt_out, steps_json)
-    VALUES (?, ?, ?, ?, 'active', 1, 1, 1, ?)
-  `).run(campId, userId, 'UK & UAE Aesthetic & Dental Q1 Outreach', 'Email', JSON.stringify(defaultSteps));
+  await db
+    .prepare(`
+      INSERT INTO campaigns (id, user_id, campaign_name, channel, status, require_manual_approval, stop_on_reply, stop_on_opt_out, steps_json)
+      VALUES (?, ?, ?, ?, 'active', 1, 1, 1, ?)
+    `)
+    .run(campId, userId, 'UK & UAE Aesthetic & Dental Q1 Outreach', 'Email', JSON.stringify(defaultSteps));
 
-  db.prepare(`
-    INSERT INTO campaign_leads (id, campaign_id, lead_id, current_step, next_followup_at, status)
-    VALUES (?, ?, ?, ?, ?, ?)
-  `).run(newId('cl'), campId, 'lead_uk_1', 2, new Date(Date.now() + 86400000).toISOString(), 'replied');
-  db.prepare(`
-    INSERT INTO campaign_leads (id, campaign_id, lead_id, current_step, next_followup_at, status)
-    VALUES (?, ?, ?, ?, ?, ?)
-  `).run(newId('cl'), campId, 'lead_usa_2', 2, new Date(Date.now() + 86400000 * 2).toISOString(), 'active');
-  db.prepare(`
-    INSERT INTO campaign_leads (id, campaign_id, lead_id, current_step, next_followup_at, status)
-    VALUES (?, ?, ?, ?, ?, ?)
-  `).run(newId('cl'), campId, 'lead_in_1', 1, new Date(Date.now() + 86400000).toISOString(), 'pending_approval');
+  await db
+    .prepare(`
+      INSERT INTO campaign_leads (id, campaign_id, lead_id, current_step, next_followup_at, status)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `)
+    .run(newId('cl'), campId, 'lead_uk_1', 2, new Date(Date.now() + 86400000).toISOString(), 'replied');
+  await db
+    .prepare(`
+      INSERT INTO campaign_leads (id, campaign_id, lead_id, current_step, next_followup_at, status)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `)
+    .run(newId('cl'), campId, 'lead_usa_2', 2, new Date(Date.now() + 86400000 * 2).toISOString(), 'active');
+  await db
+    .prepare(`
+      INSERT INTO campaign_leads (id, campaign_id, lead_id, current_step, next_followup_at, status)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `)
+    .run(newId('cl'), campId, 'lead_in_1', 1, new Date(Date.now() + 86400000).toISOString(), 'pending_approval');
 
   // Seed proposals
-  db.prepare(`
-    INSERT INTO proposals (
-      id, user_id, lead_id, business_name, industry, proposal_title,
-      services_json, problems_json, solutions_json, deliverables_json,
-      price, currency, duration, payment_terms, client_requirements, executive_summary, status
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(
-    newId('prop'),
-    userId,
-    'lead_uk_2',
-    'Deansgate Dental Practice',
-    'Dental Clinic',
-    'Cosmetic Patient Growth & Local SEO Retainer',
-    JSON.stringify(['SEO Services', 'Complete Digital Marketing']),
-    JSON.stringify(['Missing treatment-specific Manchester SEO landing pages', 'No active Instagram patient education channel']),
-    JSON.stringify(['Launch Invisalign & Implant SEO landing pages with LocalBusiness schema', 'Monthly 12-post clinical authority & Reels content calendar']),
-    JSON.stringify(['4 high-converting treatment SEO pages', '12 Instagram Reels & educational carousels / month', 'Google Business Profile optimisation & review workflow', 'Bi-weekly conversion reporting dashboard']),
-    3500,
-    'GBP',
-    '6 Months',
-    'Monthly retainer invoiced on the 1st of each month, Net 14.',
-    'Practice photography access and 45-minute clinician interview per month.',
-    'This growth partnership is designed to position Deansgate Dental Practice as Manchester\'s leading Invisalign and implant clinic through high-intent Local SEO and consistent social proof.',
-    'Sent'
-  );
-  db.prepare(`
-    INSERT INTO proposals (
-      id, user_id, lead_id, business_name, industry, proposal_title,
-      services_json, problems_json, solutions_json, deliverables_json,
-      price, currency, duration, payment_terms, client_requirements, executive_summary, status
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(
-    newId('prop'),
-    userId,
-    'lead_uae_1',
-    'Marina Horizon Real Estate',
-    'Real Estate Agency',
-    'Off-Plan Investor Lead Generation & Short-Form Video System',
-    JSON.stringify(['Lead Generation', 'Instagram Management']),
-    JSON.stringify(['High CPL on generic portal listings', 'No automated WhatsApp lead qualification funnel']),
-    JSON.stringify(['Direct investor landing funnels for UK & GCC buyers', '16 luxury walkthrough Reels per month with booking links']),
-    JSON.stringify(['16 edited property walkthrough Reels', 'Meta & Google investor acquisition campaigns', 'CRM lead qualification & follow-up templates', 'Weekly pipeline attribution review']),
-    6500,
-    'USD',
-    '6 Months',
-    '50% upon onboarding, 50% monthly thereafter.',
-    'Access to upcoming off-plan developer launches and agent video shoots.',
-    'A full-funnel international investor acquisition system built specifically for Dubai Marina luxury real estate.',
-    'Accepted'
-  );
+  await db
+    .prepare(`
+      INSERT INTO proposals (
+        id, user_id, lead_id, business_name, industry, proposal_title,
+        services_json, problems_json, solutions_json, deliverables_json,
+        price, currency, duration, payment_terms, client_requirements, executive_summary, status
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `)
+    .run(
+      newId('prop'),
+      userId,
+      'lead_uk_2',
+      'Deansgate Dental Practice',
+      'Dental Clinic',
+      'Cosmetic Patient Growth & Local SEO Retainer',
+      JSON.stringify(['SEO Services', 'Complete Digital Marketing']),
+      JSON.stringify(['Missing treatment-specific Manchester SEO landing pages', 'No active Instagram patient education channel']),
+      JSON.stringify(['Launch Invisalign & Implant SEO landing pages with LocalBusiness schema', 'Monthly 12-post clinical authority & Reels content calendar']),
+      JSON.stringify(['4 high-converting treatment SEO pages', '12 Instagram Reels & educational carousels / month', 'Google Business Profile optimisation & review workflow', 'Bi-weekly conversion reporting dashboard']),
+      3500,
+      'GBP',
+      '6 Months',
+      'Monthly retainer invoiced on the 1st of each month, Net 14.',
+      'Practice photography access and 45-minute clinician interview per month.',
+      'This growth partnership is designed to position Deansgate Dental Practice as Manchester\'s leading Invisalign and implant clinic through high-intent Local SEO and consistent social proof.',
+      'Sent'
+    );
+  await db
+    .prepare(`
+      INSERT INTO proposals (
+        id, user_id, lead_id, business_name, industry, proposal_title,
+        services_json, problems_json, solutions_json, deliverables_json,
+        price, currency, duration, payment_terms, client_requirements, executive_summary, status
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `)
+    .run(
+      newId('prop'),
+      userId,
+      'lead_uae_1',
+      'Marina Horizon Real Estate',
+      'Real Estate Agency',
+      'Off-Plan Investor Lead Generation & Short-Form Video System',
+      JSON.stringify(['Lead Generation', 'Instagram Management']),
+      JSON.stringify(['High CPL on generic portal listings', 'No automated WhatsApp lead qualification funnel']),
+      JSON.stringify(['Direct investor landing funnels for UK & GCC buyers', '16 luxury walkthrough Reels per month with booking links']),
+      JSON.stringify(['16 edited property walkthrough Reels', 'Meta & Google investor acquisition campaigns', 'CRM lead qualification & follow-up templates', 'Weekly pipeline attribution review']),
+      6500,
+      'USD',
+      '6 Months',
+      '50% upon onboarding, 50% monthly thereafter.',
+      'Access to upcoming off-plan developer launches and agent video shoots.',
+      'A full-funnel international investor acquisition system built specifically for Dubai Marina luxury real estate.',
+      'Accepted'
+    );
 
   // Seed tasks
-  db.prepare(`INSERT INTO tasks (id, user_id, lead_id, task_title, due_date, status) VALUES (?, ?, ?, ?, ?, ?)`).run(
-    newId('tsk'), userId, 'lead_uk_1', 'Send Reels strategy deck to Dr. Claire Bennett', new Date(Date.now() + 86400000).toISOString().slice(0, 10), 'pending'
-  );
-  db.prepare(`INSERT INTO tasks (id, user_id, lead_id, task_title, due_date, status) VALUES (?, ?, ?, ?, ?, ?)`).run(
-    newId('tsk'), userId, 'lead_uk_2', 'Follow up on Manchester Invisalign proposal', new Date(Date.now() + 86400000 * 2).toISOString().slice(0, 10), 'pending'
-  );
-  db.prepare(`INSERT INTO tasks (id, user_id, lead_id, task_title, due_date, status) VALUES (?, ?, ?, ?, ?, ?)`).run(
-    newId('tsk'), userId, 'lead_usa_1', 'Prepare audit slides for SoHo Form Pilates discovery call', new Date(Date.now() + 86400000 * 3).toISOString().slice(0, 10), 'pending'
-  );
+  await db
+    .prepare(`INSERT INTO tasks (id, user_id, lead_id, task_title, due_date, status) VALUES (?, ?, ?, ?, ?, ?)`)
+    .run(
+      newId('tsk'), userId, 'lead_uk_1', 'Send Reels strategy deck to Dr. Claire Bennett', new Date(Date.now() + 86400000).toISOString().slice(0, 10), 'pending'
+    );
+  await db
+    .prepare(`INSERT INTO tasks (id, user_id, lead_id, task_title, due_date, status) VALUES (?, ?, ?, ?, ?, ?)`)
+    .run(
+      newId('tsk'), userId, 'lead_uk_2', 'Follow up on Manchester Invisalign proposal', new Date(Date.now() + 86400000 * 2).toISOString().slice(0, 10), 'pending'
+    );
+  await db
+    .prepare(`INSERT INTO tasks (id, user_id, lead_id, task_title, due_date, status) VALUES (?, ?, ?, ?, ?, ?)`)
+    .run(
+      newId('tsk'), userId, 'lead_usa_1', 'Prepare audit slides for SoHo Form Pilates discovery call', new Date(Date.now() + 86400000 * 3).toISOString().slice(0, 10), 'pending'
+    );
 
   // Seed activities
-  logActivity(userId, 'lead_uae_1', 'deal_won', 'Proposal accepted by Marina Horizon Real Estate ($6,500/mo)');
-  logActivity(userId, 'lead_uk_1', 'reply_received', 'Positive reply received from Kensington Aesthetics & Skin Clinic');
-  logActivity(userId, 'lead_uk_2', 'proposal_sent', 'Sent Cosmetic Patient Growth proposal (£3,500/mo)');
-  logActivity(userId, 'lead_usa_1', 'meeting_booked', 'Discovery call scheduled with Maya Brooks at SoHo Form Pilates');
-  logActivity(userId, 'lead_in_1', 'audit_completed', 'Completed AI Business Audit for Bandra Botanicals Luxury Salon');
+  await logActivity(userId, 'lead_uae_1', 'deal_won', 'Proposal accepted by Marina Horizon Real Estate ($6,500/mo)');
+  await logActivity(userId, 'lead_uk_1', 'reply_received', 'Positive reply received from Kensington Aesthetics & Skin Clinic');
+  await logActivity(userId, 'lead_uk_2', 'proposal_sent', 'Sent Cosmetic Patient Growth proposal (£3,500/mo)');
+  await logActivity(userId, 'lead_usa_1', 'meeting_booked', 'Discovery call scheduled with Maya Brooks at SoHo Form Pilates');
+  await logActivity(userId, 'lead_in_1', 'audit_completed', 'Completed AI Business Audit for Bandra Botanicals Luxury Salon');
 
   // Seed outreach templates
-  db.prepare(`
-    INSERT INTO outreach_templates (id, user_id, name, channel, message_type, tone, subject, body)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(
-    newId('tpl'),
-    userId,
-    'Consultative Audit Opener',
-    'Email',
-    'First contact message',
-    'Consultative',
-    'A few social media ideas for [Business Name]',
-    'Hi [Name],\n\nI came across [Business Name] and explored your online presence.\n\nI noticed a few opportunities to improve your strategy, particularly around [Identified Problem].\n\nI have some ideas around [Suggested Solution] that could be useful for your business.\n\nWould you be open to a quick conversation?\n\nBest regards,\n[Your Name]'
-  );
+  await db
+    .prepare(`
+      INSERT INTO outreach_templates (id, user_id, name, channel, message_type, tone, subject, body)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `)
+    .run(
+      newId('tpl'),
+      userId,
+      'Consultative Audit Opener',
+      'Email',
+      'First contact message',
+      'Consultative',
+      'A few social media ideas for [Business Name]',
+      'Hi [Name],\n\nI came across [Business Name] and explored your online presence.\n\nI noticed a few opportunities to improve your strategy, particularly around [Identified Problem].\n\nI have some ideas around [Suggested Solution] that could be useful for your business.\n\nWould you be open to a quick conversation?\n\nBest regards,\n[Your Name]'
+    );
 
   return userId;
 }
-
-initDatabase();

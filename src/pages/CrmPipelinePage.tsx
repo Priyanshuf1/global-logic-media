@@ -104,14 +104,14 @@ export const CrmPipelinePage: React.FC<CrmPipelinePageProps> = ({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Filter pipeline..."
-              className="w-44 rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-white dark:bg-[#0D1528] pl-8 pr-2.5 py-1.5 text-xs text-slate-900 dark:text-white"
+              className="w-44 rounded-lg border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] pl-8 pr-2.5 py-1.5 text-xs text-slate-900 dark:text-white"
             />
           </div>
           <select
             value={countryFilter}
             onChange={(e) => setCountryFilter(e.target.value as 'ALL' | SupportedCountry)}
             aria-label="Filter pipeline by country"
-            className="rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-white dark:bg-[#0D1528] px-2.5 py-1.5 text-xs text-slate-900 dark:text-white"
+            className="rounded-lg border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] px-2.5 py-1.5 text-xs text-slate-900 dark:text-white"
           >
             <option value="ALL">All Countries</option>
             {SUPPORTED_COUNTRIES.map((c) => (
@@ -124,7 +124,7 @@ export const CrmPipelinePage: React.FC<CrmPipelinePageProps> = ({
             value={minScore}
             onChange={(e) => setMinScore(e.target.value)}
             aria-label="Filter pipeline by priority score"
-            className="rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-white dark:bg-[#0D1528] px-2.5 py-1.5 text-xs text-slate-900 dark:text-white"
+            className="rounded-lg border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] px-2.5 py-1.5 text-xs text-slate-900 dark:text-white"
           >
             <option value="0">All Scores</option>
             <option value="60">Score 60+</option>
@@ -170,11 +170,11 @@ export const CrmPipelinePage: React.FC<CrmPipelinePageProps> = ({
                 }}
                 className={`w-72 shrink-0 rounded-xl border transition-colors flex flex-col max-h-[calc(100vh-220px)] ${
                   isDropActive
-                    ? 'border-violet-500 bg-violet-50/40 dark:bg-violet-950/20'
-                    : 'border-slate-200 dark:border-[#1B2742] bg-slate-100/70 dark:bg-[#0B1224]'
+                    ? 'border-brand-500 bg-brand-50/40 dark:bg-brand-950/20'
+                    : 'border-slate-200 dark:border-[#2a2832] bg-slate-100/70 dark:bg-[#0f0f13]'
                 }`}
               >
-                <div className="px-3.5 py-3 border-b border-slate-200 dark:border-[#1B2742] flex items-center justify-between gap-2 shrink-0">
+                <div className="px-3.5 py-3 border-b border-slate-200 dark:border-[#2a2832] flex items-center justify-between gap-2 shrink-0">
                   <div className="min-w-0">
                     <h3
                       className={`text-xs font-bold truncate ${
@@ -196,7 +196,7 @@ export const CrmPipelinePage: React.FC<CrmPipelinePageProps> = ({
 
                 <div className="p-2.5 space-y-2.5 overflow-y-auto flex-1">
                   {stageLeads.length === 0 ? (
-                    <div className="rounded-lg border border-dashed border-slate-300 dark:border-[#1E2C4A] px-3 py-6 text-center text-[11px] text-slate-400 dark:text-slate-500">
+                    <div className="rounded-lg border border-dashed border-slate-300 dark:border-[#2a2832] px-3 py-6 text-center text-[11px] text-slate-400 dark:text-slate-500">
                       Drop lead here
                     </div>
                   ) : (
@@ -212,7 +212,7 @@ export const CrmPipelinePage: React.FC<CrmPipelinePageProps> = ({
                           setDraggedLeadId(null);
                           setDragOverStage(null);
                         }}
-                        className={`rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-white dark:bg-[#0E1629] p-3 space-y-2 transition-opacity ${
+                        className={`rounded-lg border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] p-3 space-y-2 transition-opacity ${
                           movingId === lead.id ? 'opacity-50' : ''
                         }`}
                       >
@@ -222,7 +222,7 @@ export const CrmPipelinePage: React.FC<CrmPipelinePageProps> = ({
                             onClick={() => onOpenLead(lead.id)}
                             className="text-left min-w-0 flex-1"
                           >
-                            <h4 className="text-xs font-semibold text-slate-900 dark:text-white hover:text-violet-600 dark:hover:text-violet-400 truncate">
+                            <h4 className="text-xs font-semibold text-slate-900 dark:text-white hover:text-brand-600 dark:hover:text-brand-400 truncate">
                               {lead.business_name}
                             </h4>
                             <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
@@ -233,7 +233,7 @@ export const CrmPipelinePage: React.FC<CrmPipelinePageProps> = ({
                         </div>
 
                         <div className="flex items-center justify-between text-[11px] tabular-nums">
-                          <span className="font-semibold text-violet-600 dark:text-violet-400">
+                          <span className="font-semibold text-brand-600 dark:text-brand-400">
                             Score {lead.lead_score}
                           </span>
                           <span className="font-medium text-slate-700 dark:text-slate-200">
@@ -249,7 +249,7 @@ export const CrmPipelinePage: React.FC<CrmPipelinePageProps> = ({
                           </p>
                         )}
 
-                        <div className="pt-1.5 border-t border-slate-100 dark:border-[#17233D]">
+                        <div className="pt-1.5 border-t border-slate-100 dark:border-[#1f1d26]">
                           <select
                             aria-label={`Change stage for ${lead.business_name}`}
                             value={lead.lead_status}
@@ -257,7 +257,7 @@ export const CrmPipelinePage: React.FC<CrmPipelinePageProps> = ({
                             onChange={(e) =>
                               void moveLeadToStage(lead.id, e.target.value as PipelineStage)
                             }
-                            className="w-full rounded border border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#091022] px-2 py-1 text-[11px] text-slate-700 dark:text-slate-200"
+                            className="w-full rounded border border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#16151a] px-2 py-1 text-[11px] text-slate-700 dark:text-slate-200"
                           >
                             {PIPELINE_STAGES.map((st) => (
                               <option key={st} value={st}>

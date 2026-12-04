@@ -173,7 +173,7 @@ export const IntegrationsPage: React.FC = () => {
         <button
           type="button"
           onClick={loadIntegrations}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-white dark:bg-[#0D1528] px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 self-start sm:self-auto"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 self-start sm:self-auto"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
           Refresh Status
@@ -204,12 +204,12 @@ export const IntegrationsPage: React.FC = () => {
           return (
             <section
               key={item.provider}
-              className="rounded-xl border border-slate-200 dark:border-[#1B2742] bg-white dark:bg-[#0D1528] p-5 flex flex-col justify-between gap-4"
+              className="rounded-xl border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] p-5 flex flex-col justify-between gap-4"
             >
               <div className="space-y-2">
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-2">
-                    <Plug className="h-4 w-4 text-violet-500 shrink-0" />
+                    <Plug className="h-4 w-4 text-brand-500 shrink-0" />
                     <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                       {item.name}
                     </h3>
@@ -231,14 +231,14 @@ export const IntegrationsPage: React.FC = () => {
                 </p>
 
                 {item.callbackUrl && (
-                  <div className="rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#091022] px-3 py-2 flex items-center justify-between gap-2 text-[11px]">
+                  <div className="rounded-lg border border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#16151a] px-3 py-2 flex items-center justify-between gap-2 text-[11px]">
                     <span className="font-mono text-slate-600 dark:text-slate-300 truncate">
                       {item.callbackUrl}
                     </span>
                     <button
                       type="button"
                       onClick={() => copyCallback(item.callbackUrl)}
-                      className="inline-flex items-center gap-1 text-violet-600 dark:text-violet-400 font-medium shrink-0"
+                      className="inline-flex items-center gap-1 text-brand-600 dark:text-brand-400 font-medium shrink-0"
                     >
                       {copiedUrl === item.callbackUrl ? (
                         <>
@@ -254,7 +254,7 @@ export const IntegrationsPage: React.FC = () => {
                 )}
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-100 dark:border-[#16213B]">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-100 dark:border-[#1f1d26]">
                 {isGoogleWorkspace ? (
                   <GoogleSignInButton
                     label={hasGoogleToken ? 'Re-authorise Google Workspace' : 'Connect with Google'}
@@ -264,7 +264,7 @@ export const IntegrationsPage: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => handleConnect3P('linkedin')}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 hover:bg-violet-700 px-3.5 py-2 text-xs font-semibold text-white"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 hover:bg-brand-700 px-3.5 py-2 text-xs font-semibold text-white"
                   >
                     Connect LinkedIn Official OAuth
                     <ExternalLink className="h-3.5 w-3.5" />
@@ -273,7 +273,7 @@ export const IntegrationsPage: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => handleConnect3P('instagram')}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 hover:bg-violet-700 px-3.5 py-2 text-xs font-semibold text-white"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 hover:bg-brand-700 px-3.5 py-2 text-xs font-semibold text-white"
                   >
                     Connect Meta Instagram Graph API
                     <ExternalLink className="h-3.5 w-3.5" />
@@ -290,10 +290,10 @@ export const IntegrationsPage: React.FC = () => {
       </div>
 
       {/* Live Gmail Sent Log */}
-      <section className="rounded-xl border border-slate-200 dark:border-[#1B2742] bg-white dark:bg-[#0D1528] p-5 space-y-3">
+      <section className="rounded-xl border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] p-5 space-y-3">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <Mail className="h-4 w-4 text-violet-500" />
+            <Mail className="h-4 w-4 text-brand-500" />
             <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
               Recent Gmail Sent Records
             </h3>
@@ -303,7 +303,7 @@ export const IntegrationsPage: React.FC = () => {
               type="button"
               onClick={loadSentGmail}
               disabled={loadingGmail}
-              className="text-xs font-medium text-violet-600 dark:text-violet-400 hover:underline"
+              className="text-xs font-medium text-brand-600 dark:text-brand-400 hover:underline"
             >
               {loadingGmail ? 'Loading...' : 'Refresh Gmail'}
             </button>
@@ -319,7 +319,7 @@ export const IntegrationsPage: React.FC = () => {
             No recent sent Gmail records returned for this session.
           </p>
         ) : (
-          <ul className="divide-y divide-slate-100 dark:divide-[#16213B] text-xs">
+          <ul className="divide-y divide-slate-100 dark:divide-[#1f1d26] text-xs">
             {sentMessages.map((m) => (
               <li key={m.id} className="py-2.5 space-y-0.5">
                 <div className="flex items-center justify-between gap-2">
@@ -337,7 +337,7 @@ export const IntegrationsPage: React.FC = () => {
       </section>
 
       {/* OAuth Setup Guide */}
-      <section className="rounded-xl border border-slate-200 dark:border-[#1B2742] bg-slate-50 dark:bg-[#0B1224] p-5 space-y-2 text-xs text-slate-600 dark:text-slate-300">
+      <section className="rounded-xl border border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#0f0f13] p-5 space-y-2 text-xs text-slate-600 dark:text-slate-300">
         <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
           Developer Portal Setup Notes
         </h3>

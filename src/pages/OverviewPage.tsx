@@ -33,7 +33,7 @@ interface OverviewPageProps {
   onOpenLead: (leadId: string) => void;
 }
 
-const CHART_COLORS = ['#7C3AED', '#8B5CF6', '#38BDF8', '#10B981', '#F59E0B', '#EC4899'];
+const CHART_COLORS = ['#e20001', '#fbbf24', '#38BDF8', '#10B981', '#F59E0B', '#EC4899'];
 
 export const OverviewPage: React.FC<OverviewPageProps> = ({
   metrics,
@@ -52,8 +52,8 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
   const axisColor = theme === 'dark' ? '#94A3B8' : '#64748B';
   const gridColor = theme === 'dark' ? '#1E293B' : '#E2E8F0';
   const tooltipStyle = {
-    backgroundColor: theme === 'dark' ? '#0D1528' : '#FFFFFF',
-    borderColor: theme === 'dark' ? '#1E2C4A' : '#E2E8F0',
+    backgroundColor: theme === 'dark' ? '#111115' : '#FFFFFF',
+    borderColor: theme === 'dark' ? '#2a2832' : '#E2E8F0',
     borderRadius: '8px',
     color: theme === 'dark' ? '#F8FAFC' : '#0F172A',
     fontSize: '12px',
@@ -95,7 +95,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
           {Array.from({ length: 10 }).map((_, i) => (
             <div
               key={i}
-              className="h-24 rounded-xl border border-slate-200 dark:border-[#1B2742] bg-white dark:bg-[#0D1528] p-4"
+              className="h-24 rounded-xl border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] p-4"
             />
           ))}
         </div>
@@ -145,7 +145,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
           <button
             type="button"
             onClick={onRefresh}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-white dark:bg-[#0D1528] px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#14203A]"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#1f1d26]"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
             Refresh
@@ -153,7 +153,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
           <button
             type="button"
             onClick={() => onNavigate('find-leads')}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 hover:bg-violet-700 px-3.5 py-2 text-xs font-semibold text-white"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 hover:bg-brand-700 px-3.5 py-2 text-xs font-semibold text-white"
           >
             Discover New Leads
             <ArrowRight className="h-3.5 w-3.5" />
@@ -166,7 +166,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
         {kpiCards.map((card) => (
           <div
             key={card.label}
-            className="rounded-xl border border-slate-200 dark:border-[#1B2742] bg-white dark:bg-[#0D1528] p-4"
+            className="rounded-xl border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] p-4"
           >
             <p className="text-xs font-medium text-slate-500 dark:text-slate-400 truncate">
               {card.label}
@@ -184,7 +184,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
       {/* Primary Charts Row */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* Leads by Country */}
-        <section className="lg:col-span-5 rounded-xl border border-slate-200 dark:border-[#1B2742] bg-white dark:bg-[#0D1528] p-5">
+        <section className="lg:col-span-5 rounded-xl border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] p-5">
           <div className="flex items-center justify-between mb-4">
             <div>
               <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
@@ -216,7 +216,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
         </section>
 
         {/* Outreach Performance & Pipeline */}
-        <section className="lg:col-span-7 rounded-xl border border-slate-200 dark:border-[#1B2742] bg-white dark:bg-[#0D1528] p-5">
+        <section className="lg:col-span-7 rounded-xl border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] p-5">
           <div className="flex items-center justify-between mb-4">
             <div>
               <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
@@ -238,7 +238,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                 <YAxis allowDecimals={false} tick={{ fill: axisColor, fontSize: 12 }} axisLine={false} tickLine={false} />
                 <Tooltip contentStyle={tooltipStyle} />
                 <Bar dataKey="drafted" name="Drafted" fill="#64748B" radius={[4, 4, 0, 0]} maxBarSize={24} />
-                <Bar dataKey="approved" name="Approved" fill="#8B5CF6" radius={[4, 4, 0, 0]} maxBarSize={24} />
+                <Bar dataKey="approved" name="Approved" fill="#fbbf24" radius={[4, 4, 0, 0]} maxBarSize={24} />
                 <Bar dataKey="sent" name="Sent / Logged" fill="#10B981" radius={[4, 4, 0, 0]} maxBarSize={24} />
               </BarChart>
             </ResponsiveContainer>
@@ -248,7 +248,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
 
       {/* Second Charts Row: Industry & Monthly Revenue */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <section className="lg:col-span-6 rounded-xl border border-slate-200 dark:border-[#1B2742] bg-white dark:bg-[#0D1528] p-5">
+        <section className="lg:col-span-6 rounded-xl border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] p-5">
           <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
             Leads by Industry
           </h3>
@@ -279,14 +279,14 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                     tickLine={false}
                   />
                   <Tooltip contentStyle={tooltipStyle} />
-                  <Bar dataKey="count" name="Leads" fill="#7C3AED" radius={[0, 4, 4, 0]} maxBarSize={18} />
+                  <Bar dataKey="count" name="Leads" fill="#e20001" radius={[0, 4, 4, 0]} maxBarSize={18} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
           )}
         </section>
 
-        <section className="lg:col-span-6 rounded-xl border border-slate-200 dark:border-[#1B2742] bg-white dark:bg-[#0D1528] p-5">
+        <section className="lg:col-span-6 rounded-xl border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] p-5">
           <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
             Monthly Closed-Won Revenue
           </h3>
@@ -305,7 +305,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                   <XAxis dataKey="month" tick={{ fill: axisColor, fontSize: 11 }} axisLine={false} tickLine={false} />
                   <YAxis tick={{ fill: axisColor, fontSize: 11 }} axisLine={false} tickLine={false} />
                   <Tooltip contentStyle={tooltipStyle} />
-                  <Bar dataKey="revenue" name="Revenue" fill="#7C3AED" radius={[6, 6, 0, 0]} maxBarSize={56} />
+                  <Bar dataKey="revenue" name="Revenue" fill="#e20001" radius={[6, 6, 0, 0]} maxBarSize={56} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
@@ -321,8 +321,8 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                     type="monotone"
                     dataKey="revenue"
                     name="Revenue"
-                    stroke="#7C3AED"
-                    fill="#7C3AED"
+                    stroke="#e20001"
+                    fill="#e20001"
                     fillOpacity={0.18}
                     strokeWidth={2}
                   />
@@ -336,13 +336,13 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
       {/* Bottom Operational Grid: Recent Leads, Follow-ups & Tasks, Recent Activities & Campaigns */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* Recent Leads */}
-        <section className="lg:col-span-7 rounded-xl border border-slate-200 dark:border-[#1B2742] bg-white dark:bg-[#0D1528] p-5">
+        <section className="lg:col-span-7 rounded-xl border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] p-5">
           <div className="flex items-center justify-between mb-3">
             <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Recent Leads</h3>
             <button
               type="button"
               onClick={() => onNavigate('my-leads')}
-              className="text-xs font-medium text-violet-600 dark:text-violet-400 hover:underline"
+              className="text-xs font-medium text-brand-600 dark:text-brand-400 hover:underline"
             >
               View all
             </button>
@@ -355,19 +355,19 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead>
-                  <tr className="border-b border-slate-200 dark:border-[#1B2742] text-slate-500 dark:text-slate-400">
+                  <tr className="border-b border-slate-200 dark:border-[#2a2832] text-slate-500 dark:text-slate-400">
                     <th className="pb-2.5 font-medium">Business</th>
                     <th className="pb-2.5 font-medium">Location</th>
                     <th className="pb-2.5 font-medium">Stage</th>
                     <th className="pb-2.5 font-medium text-right">Score</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-[#16213B]">
+                <tbody className="divide-y divide-slate-100 dark:divide-[#1f1d26]">
                   {(metrics?.recentLeads || []).map((lead) => (
                     <tr
                       key={lead.id}
                       onClick={() => onOpenLead(lead.id)}
-                      className="cursor-pointer hover:bg-slate-50 dark:hover:bg-[#121D36] transition-colors"
+                      className="cursor-pointer hover:bg-slate-50 dark:hover:bg-[#18161d] transition-colors"
                     >
                       <td className="py-2.5 pr-3">
                         <p className="font-medium text-slate-900 dark:text-white">{lead.business_name}</p>
@@ -380,7 +380,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                       <td className="py-2.5 pr-3 text-slate-700 dark:text-slate-300">
                         {lead.lead_status}
                       </td>
-                      <td className="py-2.5 text-right font-semibold text-violet-600 dark:text-violet-400 tabular-nums">
+                      <td className="py-2.5 text-right font-semibold text-brand-600 dark:text-brand-400 tabular-nums">
                         {lead.lead_score}
                       </td>
                     </tr>
@@ -392,7 +392,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
         </section>
 
         {/* Tasks & Reminders */}
-        <section className="lg:col-span-5 rounded-xl border border-slate-200 dark:border-[#1B2742] bg-white dark:bg-[#0D1528] p-5 flex flex-col">
+        <section className="lg:col-span-5 rounded-xl border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] p-5 flex flex-col">
           <h3 className="text-sm font-semibold text-slate-900 dark:text-white mb-3">
             Tasks & Follow-up Reminders
           </h3>
@@ -403,20 +403,20 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
               value={newTaskTitle}
               onChange={(e) => setNewTaskTitle(e.target.value)}
               placeholder="Add follow-up reminder..."
-              className="flex-1 min-w-0 rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#091022] px-3 py-1.5 text-xs text-slate-900 dark:text-white"
+              className="flex-1 min-w-0 rounded-lg border border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#16151a] px-3 py-1.5 text-xs text-slate-900 dark:text-white"
             />
             <input
               type="date"
               value={newTaskDue}
               onChange={(e) => setNewTaskDue(e.target.value)}
               aria-label="Task due date"
-              className="w-32 rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-slate-50 dark:bg-[#091022] px-2 py-1.5 text-xs text-slate-900 dark:text-white"
+              className="w-32 rounded-lg border border-slate-200 dark:border-[#2a2832] bg-slate-50 dark:bg-[#16151a] px-2 py-1.5 text-xs text-slate-900 dark:text-white"
             />
             <button
               type="submit"
               disabled={addingTask || !newTaskTitle.trim()}
               aria-label="Add task"
-              className="rounded-lg bg-violet-600 hover:bg-violet-700 px-2.5 py-1.5 text-white disabled:opacity-50"
+              className="rounded-lg bg-brand-600 hover:bg-brand-700 px-2.5 py-1.5 text-white disabled:opacity-50"
             >
               <Plus className="h-4 w-4" />
             </button>
@@ -431,7 +431,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
               (metrics?.tasks || []).slice(0, 6).map((task) => (
                 <div
                   key={task.id}
-                  className="flex items-start justify-between gap-2 rounded-lg border border-slate-100 dark:border-[#17233D] bg-slate-50/70 dark:bg-[#0A1122] px-3 py-2 text-xs"
+                  className="flex items-start justify-between gap-2 rounded-lg border border-slate-100 dark:border-[#1f1d26] bg-slate-50/70 dark:bg-[#0f0f13] px-3 py-2 text-xs"
                 >
                   <button
                     type="button"
@@ -476,7 +476,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
 
       {/* Upcoming Follow-ups, Campaign Summary, Recent Activity */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-        <section className="rounded-xl border border-slate-200 dark:border-[#1B2742] bg-white dark:bg-[#0D1528] p-5">
+        <section className="rounded-xl border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] p-5">
           <h3 className="text-sm font-semibold text-slate-900 dark:text-white mb-3">
             Upcoming Follow-ups
           </h3>
@@ -485,12 +485,12 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
               Set follow-up dates inside any lead record to see them here.
             </p>
           ) : (
-            <ul className="divide-y divide-slate-100 dark:divide-[#16213B] text-xs">
+            <ul className="divide-y divide-slate-100 dark:divide-[#1f1d26] text-xs">
               {(metrics?.upcomingFollowups || []).map((l) => (
                 <li
                   key={l.id}
                   onClick={() => onOpenLead(l.id)}
-                  className="py-2.5 flex items-center justify-between gap-2 cursor-pointer hover:text-violet-600 dark:hover:text-violet-400"
+                  className="py-2.5 flex items-center justify-between gap-2 cursor-pointer hover:text-brand-600 dark:hover:text-brand-400"
                 >
                   <div className="min-w-0">
                     <p className="font-medium text-slate-900 dark:text-white truncate">{l.business_name}</p>
@@ -508,7 +508,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
           )}
         </section>
 
-        <section className="rounded-xl border border-slate-200 dark:border-[#1B2742] bg-white dark:bg-[#0D1528] p-5">
+        <section className="rounded-xl border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] p-5">
           <div className="flex items-center justify-between mb-3">
             <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
               Campaign Performance
@@ -516,7 +516,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
             <button
               type="button"
               onClick={() => onNavigate('campaigns')}
-              className="text-xs font-medium text-violet-600 dark:text-violet-400 hover:underline"
+              className="text-xs font-medium text-brand-600 dark:text-brand-400 hover:underline"
             >
               Manage
             </button>
@@ -526,7 +526,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
               No outreach sequences created yet.
             </p>
           ) : (
-            <ul className="divide-y divide-slate-100 dark:divide-[#16213B] text-xs">
+            <ul className="divide-y divide-slate-100 dark:divide-[#1f1d26] text-xs">
               {(metrics?.campaigns || []).slice(0, 5).map((c) => (
                 <li key={c.id} className="py-2.5">
                   <div className="flex items-center justify-between gap-2">
@@ -552,7 +552,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
           )}
         </section>
 
-        <section className="rounded-xl border border-slate-200 dark:border-[#1B2742] bg-white dark:bg-[#0D1528] p-5">
+        <section className="rounded-xl border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] p-5">
           <h3 className="text-sm font-semibold text-slate-900 dark:text-white mb-3">
             Recent Activity
           </h3>
@@ -563,7 +563,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
           ) : (
             <ul className="space-y-2.5 text-xs">
               {(metrics?.recentActivities || []).slice(0, 6).map((act) => (
-                <li key={act.id} className="border-b border-slate-100 dark:border-[#16213B] pb-2 last:border-0">
+                <li key={act.id} className="border-b border-slate-100 dark:border-[#1f1d26] pb-2 last:border-0">
                   <p className="text-slate-800 dark:text-slate-200 leading-snug">{act.description}</p>
                   <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
                     {formatDateShort(act.created_at)}

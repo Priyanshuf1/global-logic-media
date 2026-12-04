@@ -18,9 +18,11 @@ export const WORKSPACE_SCOPES = [
   'https://www.googleapis.com/auth/calendar.events',
 ];
 
-const googleProvider = new GoogleAuthProvider();
+const basicGoogleProvider = new GoogleAuthProvider();
+
+const workspaceGoogleProvider = new GoogleAuthProvider();
 for (const scope of WORKSPACE_SCOPES) {
-  googleProvider.addScope(scope);
+  workspaceGoogleProvider.addScope(scope);
 }
 
 // Keep OAuth access token strictly in memory — never in localStorage or sessionStorage
@@ -34,12 +36,27 @@ onAuthStateChanged(auth, (user: User | null) => {
   }
 });
 
+/** Sign in using basic identity scopes only (avoids sensitive-scope verification warning on login). */
+export async function googleSignInBasic(): Promise<{
+  user: User;
+  idToken: string;
+}> {
+  const result = await signInWithPopup(auth, basicGoogleProvider);
+  const idToken = await result.user.getIdToken();
+  cachedGoogleEmail = result.user.email || null;
+
+  return {
+    user: result.user,
+    idToken,
+  };
+}
+
 export async function googleSignInWithWorkspace(): Promise<{
   user: User;
   idToken: string;
   accessToken: string;
 }> {
-  const result = await signInWithPopup(auth, googleProvider);
+  const result = await signInWithPopup(auth, workspaceGoogleProvider);
   const credential = GoogleAuthProvider.credentialFromResult(result);
   const accessToken = credential?.accessToken || '';
   const idToken = await result.user.getIdToken();

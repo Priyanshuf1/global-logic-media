@@ -1,8 +1,15 @@
-import React, { useState } from 'react';
-import { Compass, Moon, ShieldCheck, Sun } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Lock, Moon, Shield, ShieldCheck, Sun } from 'lucide-react';
 import { apiRequest, setSessionToken } from '../lib/api';
-import { googleSignInWithWorkspace } from '../lib/firebase';
-import { SUPPORTED_COUNTRIES, type SupportedCountry, type UserProfile } from '../types';
+import { googleSignInBasic } from '../lib/firebase';
+import {
+  SUPPORTED_COUNTRIES,
+  type AuthSystemStatus,
+  type RegistrationMode,
+  type SupportedCountry,
+  type UserProfile,
+} from '../types';
+import { BrandLogo } from './BrandLogo';
 import { GoogleSignInButton } from './GoogleSignInButton';
 
 interface AuthScreenProps {
@@ -11,7 +18,7 @@ interface AuthScreenProps {
   onAuthenticated: (user: UserProfile) => void;
 }
 
-type AuthMode = 'login' | 'register' | 'forgot' | 'reset';
+type AuthMode = 'login' | 'register' | 'forgot' | 'reset' | 'setup';
 
 export const AuthScreen: React.FC<AuthScreenProps> = ({
   theme,
@@ -19,16 +26,36 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   onAuthenticated,
 }) => {
   const [mode, setMode] = useState<AuthMode>('login');
+  const [needsSuperAdminSetup, setNeedsSuperAdminSetup] = useState(false);
+  const [registrationMode, setRegistrationMode] = useState<RegistrationMode>('invite_only');
+  const [requiresSetupKey, setRequiresSetupKey] = useState(false);
+
   const [fullName, setFullName] = useState('');
   const [companyName, setCompanyName] = useState('');
   const [country, setCountry] = useState<SupportedCountry>('UK');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [setupKey, setSetupKey] = useState('');
   const [resetCode, setResetCode] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+
+  useEffect(() => {
+    apiRequest<AuthSystemStatus & { requiresSetupKey?: boolean }>('/api/auth/status')
+      .then((res) => {
+        setNeedsSuperAdminSetup(Boolean(res.needsSuperAdminSetup));
+        setRegistrationMode(res.registrationMode || 'invite_only');
+        setRequiresSetupKey(Boolean(res.requiresSetupKey));
+        if (res.needsSuperAdminSetup) {
+          setMode('setup');
+        }
+      })
+      .catch(() => {
+        // default to login mode
+      });
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -37,7 +64,24 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     setBusy(true);
 
     try {
-      if (mode === 'login') {
+      if (mode === 'setup') {
+        const res = await apiRequest<{ token: string; user: UserProfile }>(
+          '/api/auth/bootstrap-super-admin',
+          {
+            method: 'POST',
+            body: {
+              full_name: fullName,
+              company_name: companyName,
+              default_country: country,
+              email,
+              password,
+              setup_key: setupKey,
+            },
+          }
+        );
+        setSessionToken(res.token);
+        onAuthenticated(res.user);
+      } else if (mode === 'login') {
         const res = await apiRequest<{ token: string; user: UserProfile }>('/api/auth/login', {
           method: 'POST',
           body: { email, password },
@@ -45,39 +89,35 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         setSessionToken(res.token);
         onAuthenticated(res.user);
       } else if (mode === 'register') {
-        const res = await apiRequest<{ token: string; user: UserProfile }>('/api/auth/register', {
-          method: 'POST',
-          body: {
-            full_name: fullName,
-            company_name: companyName,
-            default_country: country,
-            email,
-            password,
-          },
-        });
-        setSessionToken(res.token);
-        onAuthenticated(res.user);
-      } else if (mode === 'forgot') {
-        const res = await apiRequest<{ message: string; previewResetCode?: string }>(
-          '/api/auth/forgot-password',
+        const res = await apiRequest<{ pendingApproval?: boolean; message?: string }>(
+          '/api/auth/register',
           {
             method: 'POST',
-            body: { email },
+            body: {
+              full_name: fullName,
+              company_name: companyName,
+              default_country: country,
+              email,
+              password,
+            },
           }
         );
         setNotice(
-          res.previewResetCode
-            ? `${res.message} Verification code: ${res.previewResetCode}`
-            : res.message
+          res.message ||
+            'Access request submitted. The Super Admin must approve your account before you can sign in.'
         );
-        if (res.previewResetCode) {
-          setResetCode(res.previewResetCode);
-          setMode('reset');
-        }
+        setPassword('');
+        setMode('login');
+      } else if (mode === 'forgot') {
+        const res = await apiRequest<{ message: string }>('/api/auth/forgot-password', {
+          method: 'POST',
+          body: { email },
+        });
+        setNotice(res.message);
       } else if (mode === 'reset') {
         const res = await apiRequest<{ message: string }>('/api/auth/reset-password', {
           method: 'POST',
-          body: { code: resetCode, newPassword },
+          body: { email, code: resetCode, newPassword },
         });
         setNotice(res.message);
         setPassword('');
@@ -95,7 +135,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     setNotice('');
     setBusy(true);
     try {
-      const { idToken } = await googleSignInWithWorkspace();
+      const { idToken } = await googleSignInBasic();
       const res = await apiRequest<{ token: string; user: UserProfile }>('/api/auth/google', {
         method: 'POST',
         body: { idToken },
@@ -103,130 +143,158 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       setSessionToken(res.token);
       onAuthenticated(res.user);
     } catch (err: unknown) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Google sign-in popup was closed or blocked. Please allow popups and try again.'
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleDemoWorkspace = async () => {
-    setError('');
-    setBusy(true);
-    try {
-      const res = await apiRequest<{ token: string; user: UserProfile }>('/api/auth/demo', {
-        method: 'POST',
-      });
-      setSessionToken(res.token);
-      onAuthenticated(res.user);
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Could not open sample workspace.');
+      const msg = err instanceof Error ? err.message : '';
+      if (msg.includes('auth/popup-blocked')) {
+        setError('Your browser blocked the Google sign-in popup. Allow popups for this site and click again, or sign in with your Work Email & Password above.');
+      } else {
+        setError(
+          msg || 'Google sign-in popup was closed or blocked. Please allow popups and try again.'
+        );
+      }
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-[#070D1B] text-slate-900 dark:text-slate-100 flex flex-col">
-      <header className="flex items-center justify-between gap-8 px-6 py-4 border-b border-slate-200 dark:border-[#1B2742]">
-        <div className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-violet-600 text-white">
-            <Compass className="h-4 w-4" />
+    <div className="min-h-screen bg-white dark:bg-[#09090b] text-[#111827] dark:text-slate-100 flex flex-col overflow-x-hidden bg-[radial-gradient(ellipse_at_top,rgba(251,191,36,0.08),transparent_58%)] dark:bg-none">
+      <div className="max-w-6xl w-full mx-auto px-4 sm:px-6 pt-4">
+        <header className="flex items-center justify-between gap-4 px-4 sm:px-6 py-3 rounded-full border border-black/6 dark:border-white/10 bg-white/95 dark:bg-[#111115]/95 backdrop-blur-md shadow-[0_8px_30px_rgba(0,0,0,0.06)]">
+          <BrandLogo subtitle="LeadPilot AI" />
+
+          <div className="flex items-center gap-2.5 shrink-0">
+            <span className="hidden sm:inline-flex items-center gap-1.5 rounded-full bg-[#FFFDF0] dark:bg-[#1a1820] border border-[#e2a000]/30 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-[#111827] dark:text-amber-200">
+              <Lock className="h-3 w-3 text-[#e20001]" />
+              Private Portal
+            </span>
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+              className="inline-flex items-center gap-2 rounded-full border border-black/10 dark:border-white/10 bg-white dark:bg-[#18161d] px-3.5 py-2 text-xs font-semibold text-[#111827] dark:text-slate-200 hover:bg-[#FFFDF0] dark:hover:bg-[#22202a] transition-colors whitespace-nowrap shrink-0"
+            >
+              {theme === 'dark' ? <Sun className="h-3.5 w-3.5 text-[#fbbf24]" /> : <Moon className="h-3.5 w-3.5 text-[#e20001]" />}
+              {theme === 'dark' ? 'Light Mode' : 'Dark Mode'}
+            </button>
           </div>
-          <span className="text-lg font-bold tracking-tight text-slate-900 dark:text-white">
-            LeadPilot AI
+        </header>
+      </div>
+
+      <main className="flex-1 grid grid-cols-1 lg:grid-cols-12 max-w-6xl w-full mx-auto px-4 sm:px-6 py-8 sm:py-12 lg:py-14 gap-8 lg:gap-12 items-center min-w-0">
+        <section className="lg:col-span-6 space-y-6 min-w-0">
+          <span className="inline-flex items-center rounded-full bg-[#e20001] px-4 py-1 text-[11px] font-bold uppercase tracking-[0.14em] text-white shadow-[0_4px_14px_rgba(226,0,1,0.2)]">
+            Global Logic Media · Growth Engine
           </span>
-        </div>
 
-        <button
-          type="button"
-          onClick={onToggleTheme}
-          aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-          className="inline-flex items-center gap-2 rounded-lg border border-slate-200 dark:border-[#1E2C4A] bg-white dark:bg-[#0E1629] px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#152038] transition-colors whitespace-nowrap shrink-0"
-        >
-          {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-          {theme === 'dark' ? 'Light Mode' : 'Dark Mode'}
-        </button>
-      </header>
-
-      <main className="flex-1 grid lg:grid-cols-12 max-w-6xl w-full mx-auto px-6 py-10 lg:py-16 gap-12 items-center">
-        <section className="lg:col-span-6 space-y-6">
-          <p className="text-sm font-medium text-violet-600 dark:text-violet-400">
-            Discover. Analyse. Connect. Convert.
-          </p>
-          <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-slate-900 dark:text-white leading-tight max-w-xl">
-            Client acquisition and business intelligence built for growth agencies
+          <h1 className="font-display text-3xl sm:text-5xl font-black tracking-tight text-[#111827] dark:text-white leading-[1.08] max-w-xl">
+            Grow Smarter. Convert{' '}
+            <span className="text-[#e20001]">Faster Indeed.</span>
           </h1>
-          <p className="text-base text-slate-600 dark:text-slate-300 leading-relaxed max-w-xl">
-            Find verified local businesses across the UK, USA, UAE, and India via Google Places API,
+
+          <div className="flex items-center gap-2.5 text-xs font-bold uppercase tracking-[0.12em] text-[#374151] dark:text-slate-300">
+            <span className="h-2 w-2 rounded-full bg-[#e20001] shrink-0 motion-safe:animate-pulse" aria-hidden="true" />
+            <span>Client Acquisition &amp; AI Business Intelligence</span>
+          </div>
+
+          <p className="text-base text-[#4b5563] dark:text-slate-300 leading-relaxed max-w-xl font-medium">
+            Discover verified local businesses across the UK, USA, UAE, and India via Google Places API,
             audit public websites and social channels with evidence-backed AI diagnostics, and convert
             prospects through compliant Gmail, Calendar, CRM, and PDF proposal workflows.
           </p>
 
-          <div className="grid sm:grid-cols-2 gap-4 pt-2 border-t border-slate-200 dark:border-[#1B2742]">
-            <div>
-              <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
-                Authorised Data & Zero Guessing
+          <div className="grid sm:grid-cols-2 gap-4 pt-1">
+            <div className="glm-cream-card rounded-2xl border p-4 transition-colors">
+              <h2 className="text-sm font-bold text-[#111827] dark:text-white">
+                Authorised Data &amp; Zero Guessing
               </h2>
-              <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+              <p className="mt-1.5 text-xs leading-relaxed text-[#4b5563] dark:text-slate-400">
                 Uses official Google Places API (New), source-attributed public website checks, and
                 transparent unverified flags when social platforms restrict access.
               </p>
             </div>
-            <div>
-              <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
-                UK GDPR, PECR & Approval Controls
+            <div className="glm-cream-card rounded-2xl border p-4 transition-colors">
+              <h2 className="text-sm font-bold text-[#111827] dark:text-white">
+                UK GDPR, PECR &amp; Approval Controls
               </h2>
-              <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+              <p className="mt-1.5 text-xs leading-relaxed text-[#4b5563] dark:text-slate-400">
                 Corporate vs sole trader compliance, Do Not Contact suppression lists, and explicit
                 human approval before sending any outreach email.
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 pt-2">
-            <ShieldCheck className="h-4 w-4 text-violet-500 shrink-0" />
-            <span>Isolated per-user workspaces · UK · USA · UAE · India</span>
+          <div className="flex flex-wrap gap-2 pt-1">
+            {['GOOGLE PLACES', 'AI WEBSITE AUDIT', 'OUTREACH', 'CRM PIPELINE', 'PROPOSALS'].map((tag) => (
+              <span
+                key={tag}
+                className="rounded-full border border-[#e2a000]/30 bg-[#FFFDF0] dark:bg-[#16151c] dark:border-amber-400/20 px-3 py-1 text-[11px] font-bold tracking-wider text-[#111827] dark:text-amber-100"
+              >
+                {tag}
+              </span>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-2 text-xs text-[#6b7280] dark:text-slate-400 pt-1">
+            <ShieldCheck className="h-4 w-4 text-[#e20001] shrink-0" />
+            <span>Global Logic Media Private Workspace · UK · USA · UAE · India</span>
           </div>
         </section>
 
-        <section className="lg:col-span-6">
-          <div className="rounded-2xl border border-slate-200 dark:border-[#1E2C4A] bg-white dark:bg-[#0E1629] p-6 sm:p-8 shadow-sm">
-            <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-[#091022] mb-6">
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('login');
-                  setError('');
-                  setNotice('');
-                }}
-                className={`flex-1 py-2 text-sm font-medium rounded-md transition-colors ${
-                  mode === 'login'
-                    ? 'bg-white dark:bg-[#17233D] text-slate-900 dark:text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                Sign In
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('register');
-                  setError('');
-                  setNotice('');
-                }}
-                className={`flex-1 py-2 text-sm font-medium rounded-md transition-colors ${
-                  mode === 'register'
-                    ? 'bg-white dark:bg-[#17233D] text-slate-900 dark:text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                Create Account
-              </button>
-            </div>
+        <section className="lg:col-span-6 min-w-0">
+          <div className="rounded-[20px] border border-black/8 dark:border-white/10 bg-white dark:bg-[#111115] p-5 sm:p-8 shadow-[0_12px_40px_rgba(0,0,0,0.06)] min-w-0">
+            {needsSuperAdminSetup ? (
+              <div className="mb-5 rounded-xl border border-[#e20001]/30 bg-[#FFFDF0] dark:bg-[#19161b] px-4 py-3 text-xs text-[#111827] dark:text-slate-100 flex items-start gap-2.5">
+                <Shield className="h-4 w-4 shrink-0 mt-0.5 text-[#e20001]" />
+                <div>
+                  <p className="font-bold">First-Time Super Admin Setup</p>
+                  <p className="mt-0.5 text-[11px] text-[#4b5563] dark:text-slate-300">
+                    Create the single Super Admin account to lock down this workspace and approve members or Admins.
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-center gap-1 p-1 rounded-full bg-[#FFFDF0] dark:bg-[#18161d] border border-[#e2a000]/25 dark:border-white/10 mb-6">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('login');
+                    setError('');
+                    setNotice('');
+                  }}
+                  className={`flex-1 py-2 text-sm font-semibold rounded-full transition-colors ${
+                    mode === 'login'
+                      ? 'bg-[#e20001] text-white shadow-[0_4px_12px_rgba(226,0,1,0.2)]'
+                      : 'text-[#4b5563] dark:text-slate-400 hover:text-[#111827] dark:hover:text-white'
+                  }`}
+                >
+                  Member Sign In
+                </button>
+                {registrationMode === 'approval_required' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode('register');
+                      setError('');
+                      setNotice('');
+                    }}
+                    className={`flex-1 py-2 text-sm font-semibold rounded-full transition-colors ${
+                      mode === 'register'
+                        ? 'bg-[#e20001] text-white shadow-[0_4px_12px_rgba(226,0,1,0.2)]'
+                        : 'text-[#4b5563] dark:text-slate-400 hover:text-[#111827] dark:hover:text-white'
+                    }`}
+                  >
+                    Request Access
+                  </button>
+                )}
+              </div>
+            )}
+
+            {!needsSuperAdminSetup && registrationMode === 'invite_only' && (
+              <div className="mb-4 rounded-xl border border-[#e2a000]/30 bg-[#FFFDF0] dark:bg-[#18161d] dark:border-amber-400/20 px-3.5 py-2.5 text-xs text-[#374151] dark:text-slate-300 flex items-center gap-2 font-medium">
+                <Lock className="h-3.5 w-3.5 text-[#e20001] shrink-0" />
+                <span>Private Invite-Only Workspace · Approved members &amp; Admins only</span>
+              </div>
+            )}
 
             {error && (
               <div
@@ -244,7 +312,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             )}
 
             <form onSubmit={handleSubmit} className="space-y-4">
-              {mode === 'register' && (
+              {(mode === 'register' || mode === 'setup') && (
                 <>
                   <div className="grid sm:grid-cols-2 gap-4">
                     <div>
@@ -261,7 +329,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                         value={fullName}
                         onChange={(e) => setFullName(e.target.value)}
                         placeholder="Alex Morgan"
-                        className="w-full rounded-lg border border-slate-300 dark:border-[#243456] bg-white dark:bg-[#091022] px-3.5 py-2.5 text-sm text-slate-900 dark:text-white focus:border-violet-500 focus:outline-none"
+                        className="w-full rounded-lg border border-slate-300 dark:border-[#2a2832] bg-white dark:bg-[#16151a] px-3.5 py-2.5 text-sm text-slate-900 dark:text-white focus:border-brand-500 focus:outline-none"
                       />
                     </div>
                     <div>
@@ -277,7 +345,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                         value={companyName}
                         onChange={(e) => setCompanyName(e.target.value)}
                         placeholder="Northstar Digital"
-                        className="w-full rounded-lg border border-slate-300 dark:border-[#243456] bg-white dark:bg-[#091022] px-3.5 py-2.5 text-sm text-slate-900 dark:text-white focus:border-violet-500 focus:outline-none"
+                        className="w-full rounded-lg border border-slate-300 dark:border-[#2a2832] bg-white dark:bg-[#16151a] px-3.5 py-2.5 text-sm text-slate-900 dark:text-white focus:border-brand-500 focus:outline-none"
                       />
                     </div>
                   </div>
@@ -292,7 +360,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                       id="auth-country"
                       value={country}
                       onChange={(e) => setCountry(e.target.value as SupportedCountry)}
-                      className="w-full rounded-lg border border-slate-300 dark:border-[#243456] bg-white dark:bg-[#091022] px-3.5 py-2.5 text-sm text-slate-900 dark:text-white focus:border-violet-500 focus:outline-none"
+                      className="w-full rounded-lg border border-slate-300 dark:border-[#2a2832] bg-white dark:bg-[#16151a] px-3.5 py-2.5 text-sm text-slate-900 dark:text-white focus:border-brand-500 focus:outline-none"
                     >
                       {SUPPORTED_COUNTRIES.map((c) => (
                         <option key={c.code} value={c.code}>
@@ -304,27 +372,25 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 </>
               )}
 
-              {mode !== 'reset' && (
-                <div>
-                  <label
-                    htmlFor="auth-email"
-                    className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                  >
-                    Work Email
-                  </label>
-                  <input
-                    id="auth-email"
-                    type="email"
-                    required
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="you@agency.co.uk"
-                    className="w-full rounded-lg border border-slate-300 dark:border-[#243456] bg-white dark:bg-[#091022] px-3.5 py-2.5 text-sm text-slate-900 dark:text-white focus:border-violet-500 focus:outline-none"
-                  />
-                </div>
-              )}
+              <div>
+                <label
+                  htmlFor="auth-email"
+                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                >
+                  Work Email
+                </label>
+                <input
+                  id="auth-email"
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@agency.co.uk"
+                  className="w-full rounded-lg border border-slate-300 dark:border-[#2a2832] bg-white dark:bg-[#16151a] px-3.5 py-2.5 text-sm text-slate-900 dark:text-white focus:border-brand-500 focus:outline-none"
+                />
+              </div>
 
-              {(mode === 'login' || mode === 'register') && (
+              {(mode === 'login' || mode === 'register' || mode === 'setup') && (
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
                     <label
@@ -340,7 +406,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                           setMode('forgot');
                           setError('');
                         }}
-                        className="text-xs font-medium text-violet-600 dark:text-violet-400 hover:underline"
+                        className="text-xs font-semibold text-[#e20001] dark:text-brand-400 hover:underline"
                       >
                         Forgot password?
                       </button>
@@ -354,7 +420,27 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Minimum 8 characters"
-                    className="w-full rounded-lg border border-slate-300 dark:border-[#243456] bg-white dark:bg-[#091022] px-3.5 py-2.5 text-sm text-slate-900 dark:text-white focus:border-violet-500 focus:outline-none"
+                    className="w-full rounded-lg border border-slate-300 dark:border-[#2a2832] bg-white dark:bg-[#16151a] px-3.5 py-2.5 text-sm text-slate-900 dark:text-white focus:border-brand-500 focus:outline-none"
+                  />
+                </div>
+              )}
+
+              {mode === 'setup' && requiresSetupKey && (
+                <div>
+                  <label
+                    htmlFor="auth-setup-key"
+                    className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                  >
+                    Super Admin Setup Key
+                  </label>
+                  <input
+                    id="auth-setup-key"
+                    type="password"
+                    required
+                    value={setupKey}
+                    onChange={(e) => setSetupKey(e.target.value)}
+                    placeholder="Paste ADMIN_BOOTSTRAP_KEY"
+                    className="w-full rounded-lg border border-slate-300 dark:border-[#2a2832] bg-white dark:bg-[#16151a] px-3.5 py-2.5 text-sm font-mono text-slate-900 dark:text-white focus:border-brand-500 focus:outline-none"
                   />
                 </div>
               )}
@@ -375,7 +461,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                       value={resetCode}
                       onChange={(e) => setResetCode(e.target.value)}
                       placeholder="Enter 12-character code"
-                      className="w-full rounded-lg border border-slate-300 dark:border-[#243456] bg-white dark:bg-[#091022] px-3.5 py-2.5 text-sm font-mono text-slate-900 dark:text-white focus:border-violet-500 focus:outline-none"
+                      className="w-full rounded-lg border border-slate-300 dark:border-[#2a2832] bg-white dark:bg-[#16151a] px-3.5 py-2.5 text-sm font-mono text-slate-900 dark:text-white focus:border-brand-500 focus:outline-none"
                     />
                   </div>
                   <div>
@@ -393,7 +479,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                       value={newPassword}
                       onChange={(e) => setNewPassword(e.target.value)}
                       placeholder="Minimum 8 characters"
-                      className="w-full rounded-lg border border-slate-300 dark:border-[#243456] bg-white dark:bg-[#091022] px-3.5 py-2.5 text-sm text-slate-900 dark:text-white focus:border-violet-500 focus:outline-none"
+                      className="w-full rounded-lg border border-slate-300 dark:border-[#2a2832] bg-white dark:bg-[#16151a] px-3.5 py-2.5 text-sm text-slate-900 dark:text-white focus:border-brand-500 focus:outline-none"
                     />
                   </div>
                 </>
@@ -402,14 +488,16 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               <button
                 type="submit"
                 disabled={busy}
-                className="w-full rounded-lg bg-violet-600 hover:bg-violet-700 px-4 py-2.5 text-sm font-semibold text-white transition-colors disabled:opacity-50"
+                className="w-full rounded-full bg-[#e20001] hover:bg-[#a30000] px-5 py-3 text-sm font-bold text-white shadow-[0_4px_15px_rgba(226,0,1,0.2)] transition-all disabled:opacity-50"
               >
                 {busy
                   ? 'Please wait...'
+                  : mode === 'setup'
+                  ? 'Create Super Admin Account'
                   : mode === 'login'
                   ? 'Sign In to Workspace'
                   : mode === 'register'
-                  ? 'Create Workspace'
+                  ? 'Submit Access Request'
                   : mode === 'forgot'
                   ? 'Request Password Reset'
                   : 'Update Password'}
@@ -426,29 +514,27 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               )}
             </form>
 
-            <div className="my-5 flex items-center gap-3 text-xs text-slate-500">
-              <div className="h-px flex-1 bg-slate-200 dark:bg-[#1E2C4A]" />
-              <span>or continue with</span>
-              <div className="h-px flex-1 bg-slate-200 dark:bg-[#1E2C4A]" />
-            </div>
+            {!needsSuperAdminSetup && (
+              <>
+                <div className="my-5 flex items-center gap-3 text-xs text-slate-500">
+                  <div className="h-px flex-1 bg-slate-200 dark:bg-[#2a2832]" />
+                  <span>or continue with</span>
+                  <div className="h-px flex-1 bg-slate-200 dark:bg-[#2a2832]" />
+                </div>
 
-            <div className="space-y-2.5">
-              <GoogleSignInButton
-                onClick={handleGoogleSignIn}
-                disabled={busy}
-                label="Sign in with Google (enables Gmail & Calendar)"
-                className="w-full"
-              />
-
-              <button
-                type="button"
-                onClick={handleDemoWorkspace}
-                disabled={busy}
-                className="w-full rounded-lg border border-slate-200 dark:border-[#243456] bg-slate-50 dark:bg-[#091022] hover:bg-slate-100 dark:hover:bg-[#131F38] px-4 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 transition-colors"
-              >
-                Open Sample Agency Workspace
-              </button>
-            </div>
+                <div className="space-y-2.5">
+                  <GoogleSignInButton
+                    onClick={handleGoogleSignIn}
+                    disabled={busy}
+                    label="Sign in with Google (Approved Members)"
+                    className="w-full"
+                  />
+                  <p className="text-[11px] text-center text-slate-500 dark:text-slate-400">
+                    Member-only workspace · Unapproved accounts are blocked automatically.
+                  </p>
+                </div>
+              </>
+            )}
           </div>
         </section>
       </main>
