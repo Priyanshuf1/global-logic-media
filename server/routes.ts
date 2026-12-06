@@ -566,7 +566,7 @@ export function createApiRouter() {
         return;
       }
 
-      const cleanEmail = fbUser.email.toLowerCase();
+      const cleanEmail = fbUser.email.trim().toLowerCase();
       let row = (await db.prepare(`SELECT * FROM profiles WHERE email = ?`).get(cleanEmail)) as
         | Record<string, unknown>
         | undefined;
@@ -637,6 +637,7 @@ export function createApiRouter() {
       }
 
       const token = await createSession(uid);
+      await logActivity(uid, null, 'google_signin', `Google sign-in completed by ${maskEmail(cleanEmail)}`);
       row = (await db.prepare(`SELECT * FROM profiles WHERE id = ?`).get(uid)) as Record<
         string,
         unknown

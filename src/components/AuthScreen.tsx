@@ -1,7 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { Lock, Moon, Shield, ShieldCheck, Sun } from 'lucide-react';
 import { apiRequest, setSessionToken } from '../lib/api';
-import { googleSignInBasic } from '../lib/firebase';
+import {
+  consumeGoogleRedirectBasic,
+  googleSignInBasic,
+  googleSignInRedirectBasic,
+} from '../lib/firebase';
 import {
   SUPPORTED_COUNTRIES,
   type AuthSystemStatus,
@@ -56,6 +60,38 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         // default to login mode
       });
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    consumeGoogleRedirectBasic()
+      .then(async (redirectRes) => {
+        if (!active || !redirectRes) return;
+        setBusy(true);
+        setError('');
+        try {
+          const res = await apiRequest<{ token: string; user: UserProfile }>('/api/auth/google', {
+            method: 'POST',
+            body: { idToken: redirectRes.idToken },
+          });
+          if (!active) return;
+          setSessionToken(res.token);
+          onAuthenticated(res.user);
+        } catch (err: unknown) {
+          if (!active) return;
+          setError(err instanceof Error ? err.message : 'Google sign-in failed.');
+        } finally {
+          if (active) setBusy(false);
+        }
+      })
+      .catch((err: unknown) => {
+        if (!active) return;
+        const msg = err instanceof Error ? err.message : '';
+        if (msg) setError(msg);
+      });
+    return () => {
+      active = false;
+    };
+  }, [onAuthenticated]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -134,24 +170,43 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     setError('');
     setNotice('');
     setBusy(true);
+    let redirecting = false;
     try {
-      const { idToken } = await googleSignInBasic();
+      const authRes = await googleSignInBasic();
+      if ('redirected' in authRes && authRes.redirected) {
+        redirecting = true;
+        return;
+      }
       const res = await apiRequest<{ token: string; user: UserProfile }>('/api/auth/google', {
         method: 'POST',
-        body: { idToken },
+        body: { idToken: authRes.idToken },
       });
       setSessionToken(res.token);
       onAuthenticated(res.user);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : '';
       if (msg.includes('auth/popup-blocked')) {
-        setError('Your browser blocked the Google sign-in popup. Allow popups for this site and click again, or sign in with your Work Email & Password above.');
+        setError('Your browser blocked the Google sign-in popup. Try "Sign in without popup" below.');
+      } else if (msg.includes('auth/popup-closed-by-user')) {
+        setError('Google sign-in was closed before completing. Click again and select your approved Gmail account.');
       } else {
         setError(
-          msg || 'Google sign-in popup was closed or blocked. Please allow popups and try again.'
+          msg || 'Google sign-in popup was closed or blocked. Please allow popups or use redirect sign-in below.'
         );
       }
     } finally {
+      if (!redirecting) setBusy(false);
+    }
+  };
+
+  const handleGoogleRedirectSignIn = async () => {
+    setError('');
+    setNotice('');
+    setBusy(true);
+    try {
+      await googleSignInRedirectBasic();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Unable to start Google redirect sign-in.');
       setBusy(false);
     }
   };
@@ -529,9 +584,19 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     label="Sign in with Google (Approved Members)"
                     className="w-full"
                   />
-                  <p className="text-[11px] text-center text-slate-500 dark:text-slate-400">
-                    Member-only workspace · Unapproved accounts are blocked automatically.
-                  </p>
+                  <div className="flex flex-col items-center gap-1 text-[11px] text-center text-slate-500 dark:text-slate-400">
+                    <p>
+                      Invited with Gmail? Tap <strong>Sign in with Google</strong> above — no password needed.
+                    </p>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={handleGoogleRedirectSignIn}
+                      className="font-semibold text-[#e20001] dark:text-brand-400 hover:underline disabled:opacity-50"
+                    >
+                      Popup blocked or on mobile? Sign in without popup
+                    </button>
+                  </div>
                 </div>
               </>
             )}

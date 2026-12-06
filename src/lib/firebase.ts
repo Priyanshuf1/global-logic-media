@@ -1,9 +1,11 @@
 import { initializeApp, getApps } from 'firebase/app';
 import {
   getAuth,
+  getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   type User,
 } from 'firebase/auth';
@@ -19,8 +21,10 @@ export const WORKSPACE_SCOPES = [
 ];
 
 const basicGoogleProvider = new GoogleAuthProvider();
+basicGoogleProvider.setCustomParameters({ prompt: 'select_account' });
 
 const workspaceGoogleProvider = new GoogleAuthProvider();
+workspaceGoogleProvider.setCustomParameters({ prompt: 'select_account' });
 for (const scope of WORKSPACE_SCOPES) {
   workspaceGoogleProvider.addScope(scope);
 }
@@ -37,14 +41,53 @@ onAuthStateChanged(auth, (user: User | null) => {
 });
 
 /** Sign in using basic identity scopes only (avoids sensitive-scope verification warning on login). */
-export async function googleSignInBasic(): Promise<{
+export async function googleSignInBasic(): Promise<
+  | {
+      redirected: true;
+    }
+  | {
+      redirected?: false;
+      user: User;
+      idToken: string;
+    }
+> {
+  try {
+    const result = await signInWithPopup(auth, basicGoogleProvider);
+    const idToken = await result.user.getIdToken();
+    cachedGoogleEmail = result.user.email || null;
+
+    return {
+      redirected: false,
+      user: result.user,
+      idToken,
+    };
+  } catch (err: unknown) {
+    const code = typeof (err as { code?: unknown })?.code === 'string'
+      ? (err as { code: string }).code
+      : '';
+    if (
+      code === 'auth/popup-blocked' ||
+      code === 'auth/operation-not-supported-in-this-environment'
+    ) {
+      await signInWithRedirect(auth, basicGoogleProvider);
+      return { redirected: true };
+    }
+    throw err;
+  }
+}
+
+export async function googleSignInRedirectBasic(): Promise<void> {
+  await signInWithRedirect(auth, basicGoogleProvider);
+}
+
+export async function consumeGoogleRedirectBasic(): Promise<{
   user: User;
   idToken: string;
-}> {
-  const result = await signInWithPopup(auth, basicGoogleProvider);
+} | null> {
+  const result = await getRedirectResult(auth);
+  if (!result?.user) return null;
   const idToken = await result.user.getIdToken();
   cachedGoogleEmail = result.user.email || null;
-
   return {
     user: result.user,
     idToken,
