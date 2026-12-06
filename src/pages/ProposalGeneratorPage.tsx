@@ -8,7 +8,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import type { AuditFinding, Lead, Proposal, ProposalService, UserProfile } from '../types';
-import { PROPOSAL_SERVICES } from '../types';
+import { PROPOSAL_SERVICES, getCountryMeta } from '../types';
 import { apiRequest } from '../lib/api';
 import { formatCurrency, formatDateShort } from '../utils/exportHelpers';
 
@@ -71,13 +71,7 @@ export const ProposalGeneratorPage: React.FC<ProposalGeneratorPageProps> = ({
 
     setBusinessName(found.business_name);
     setIndustry(found.category);
-    const currencyByCountry: Record<string, string> = {
-      UK: 'GBP',
-      USA: 'USD',
-      UAE: 'AED',
-      India: 'INR',
-    };
-    setCurrency(currencyByCountry[found.country] || 'GBP');
+    setCurrency(getCountryMeta(found.country).currency || 'USD');
     if (found.estimated_deal_value > 0) {
       setMonthlyFee(String(found.estimated_deal_value));
     }

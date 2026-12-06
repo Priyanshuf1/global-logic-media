@@ -124,7 +124,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({ metrics, theme }) 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <section className="rounded-xl border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] p-5">
           <h3 className="text-sm font-semibold text-slate-900 dark:text-white mb-4">
-            Regional Acquisition (UK · USA · UAE · India)
+            Regional Acquisition by Country
           </h3>
           <div className="h-56 w-full">
             <ResponsiveContainer width="100%" height="100%">

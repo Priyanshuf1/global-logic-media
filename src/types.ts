@@ -13,14 +13,9 @@ export type NavSection =
   | 'settings'
   | 'admin';
 
-export type SupportedCountry = 'UK' | 'USA' | 'UAE' | 'India';
-
-export const SUPPORTED_COUNTRIES: { code: SupportedCountry; label: string; regionCode: string; currency: string }[] = [
-  { code: 'UK', label: 'United Kingdom', regionCode: 'gb', currency: 'GBP' },
-  { code: 'USA', label: 'United States', regionCode: 'us', currency: 'USD' },
-  { code: 'UAE', label: 'United Arab Emirates', regionCode: 'ae', currency: 'AED' },
-  { code: 'India', label: 'India', regionCode: 'in', currency: 'INR' },
-];
+import type { CountryOption, SupportedCountry } from './countries';
+export type { CountryOption, SupportedCountry };
+export { SUPPORTED_COUNTRIES, getCountryMeta, normalizeCountry } from './countries';
 
 export const BUSINESS_CATEGORIES = [
   'Beauty Salon',

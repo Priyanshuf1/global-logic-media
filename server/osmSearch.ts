@@ -1,25 +1,4 @@
-import type { PlaceSearchResult, SupportedCountry } from '../src/types';
-
-const COUNTRY_DEFAULT_CENTERS: Record<SupportedCountry, { lat: number; lng: number }> = {
-  UK: { lat: 51.5074, lng: -0.1278 },
-  USA: { lat: 40.7128, lng: -74.006 },
-  UAE: { lat: 25.2048, lng: 55.2708 },
-  India: { lat: 19.076, lng: 72.8777 },
-};
-
-const COUNTRY_CODES: Record<SupportedCountry, string> = {
-  UK: 'gb',
-  USA: 'us',
-  UAE: 'ae',
-  India: 'in',
-};
-
-const COUNTRY_NAMES: Record<SupportedCountry, string> = {
-  UK: 'United Kingdom',
-  USA: 'United States',
-  UAE: 'United Arab Emirates',
-  India: 'India',
-};
+import { getCountryMeta, type PlaceSearchResult, type SupportedCountry } from '../src/types';
 
 const OVERPASS_ENDPOINTS = [
   'https://overpass-api.de/api/interpreter',
@@ -138,18 +117,20 @@ async function geocodeArea(
   stateRegion: string,
   postcode: string
 ): Promise<{ lat: number; lng: number }> {
+  const meta = getCountryMeta(country);
   const candidates = [
-    [city, stateRegion, postcode, COUNTRY_NAMES[country]],
-    postcode ? [city, stateRegion, COUNTRY_NAMES[country]] : [],
+    [city, stateRegion, postcode, meta.label],
+    postcode ? [city, stateRegion, meta.label] : [],
   ]
     .map((list) => list.map((s) => s.trim()).filter(Boolean))
     .filter((list) => list.length > 0);
 
   for (const parts of candidates) {
     try {
+      const ccParam = meta.regionCode ? `&countrycodes=${encodeURIComponent(meta.regionCode)}` : '';
       const url =
         `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(parts.join(', '))}` +
-        `&countrycodes=${COUNTRY_CODES[country]}&format=jsonv2&limit=1`;
+        `${ccParam}&format=jsonv2&limit=1`;
       const res = await fetch(url, {
         headers: { 'User-Agent': OSM_USER_AGENT, Accept: 'application/json' },
         signal: AbortSignal.timeout(4500),
@@ -166,7 +147,7 @@ async function geocodeArea(
       // Try simpler fallback query
     }
   }
-  return COUNTRY_DEFAULT_CENTERS[country];
+  return meta.center;
 }
 
 function buildOverpassQuery(
@@ -260,12 +241,14 @@ async function queryNominatimPois(
   limit: number,
   bounded = true
 ): Promise<PlaceSearchResult[]> {
+  const meta = getCountryMeta(country);
   const delta = 0.25;
   const viewbox = `${center.lng - delta},${center.lat + delta},${center.lng + delta},${center.lat - delta}`;
-  const query = [searchTerm, city, COUNTRY_NAMES[country]].filter(Boolean).join(', ');
+  const query = [searchTerm, city, meta.label].filter(Boolean).join(', ');
+  const ccParam = meta.regionCode ? `&countrycodes=${encodeURIComponent(meta.regionCode)}` : '';
   const url =
     `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(query)}` +
-    `&countrycodes=${COUNTRY_CODES[country]}&format=jsonv2&addressdetails=1&extratags=1` +
+    `${ccParam}&format=jsonv2&addressdetails=1&extratags=1` +
     `&namedetails=1${bounded ? `&bounded=1&viewbox=${encodeURIComponent(viewbox)}` : ''}&limit=${Math.min(40, limit)}`;
 
   try {
@@ -341,20 +324,21 @@ async function queryPhotonPois(
     `https://photon.komoot.io/api/?q=${encodeURIComponent(q)}` +
     `&lat=${center.lat}&lon=${center.lng}&limit=${Math.min(30, limit * 2)}`;
   try {
+    const meta = getCountryMeta(country);
     const res = await fetch(url, {
       headers: { 'User-Agent': OSM_USER_AGENT, Accept: 'application/json' },
       signal: AbortSignal.timeout(4000),
     });
     if (!res.ok) return [];
     const data = (await res.json()) as { features?: PhotonFeature[] };
-    const expectedCountryCode = COUNTRY_CODES[country].toUpperCase();
+    const expectedCountryCode = meta.regionCode.toUpperCase();
     return (data.features || [])
       .map((f): PlaceSearchResult | null => {
         const props = f.properties || {};
         const coords = f.geometry?.coordinates;
         if (!props.name || !coords || coords.length < 2) return null;
         if (props.osm_key && !BUSINESS_OSM_KEYS.has(props.osm_key)) return null;
-        if (props.countrycode && props.countrycode.toUpperCase() !== expectedCountryCode) return null;
+        if (expectedCountryCode && props.countrycode && props.countrycode.toUpperCase() !== expectedCountryCode) return null;
         const lng = Number(coords[0]);
         const lat = Number(coords[1]);
         if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
@@ -365,7 +349,7 @@ async function queryPhotonPois(
           props.locality || props.district || '',
           props.city || city,
           props.postcode || '',
-          props.country || COUNTRY_NAMES[country],
+          props.country || meta.label,
         ]
           .map((s) => s.trim())
           .filter(Boolean)
@@ -458,7 +442,7 @@ export async function searchFreeOpenStreetMapPlaces(params: {
       category: params.category || tags.shop || tags.amenity || tags.office || 'Local Business',
       country: params.country,
       city: String(tags['addr:city'] || params.city || '').trim(),
-      address: buildAddress(tags, params.city, COUNTRY_NAMES[params.country]),
+      address: buildAddress(tags, params.city, getCountryMeta(params.country).label),
       phone,
       website,
       google_rating: null,

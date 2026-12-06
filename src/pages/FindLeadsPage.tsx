@@ -18,7 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import type { Lead, PlaceSearchResult, SupportedCountry } from '../types';
-import { BUSINESS_CATEGORIES, SUPPORTED_COUNTRIES } from '../types';
+import { BUSINESS_CATEGORIES, SUPPORTED_COUNTRIES, getCountryMeta } from '../types';
 import { apiRequest } from '../lib/api';
 import { exportLeadsCsv, exportLeadsExcel, safeHref } from '../utils/exportHelpers';
 import { ProspectMap } from '../components/ProspectMap';
@@ -29,13 +29,6 @@ interface FindLeadsPageProps {
   onRunAuditForSavedLead: (lead: Lead) => void;
   onOpenCrm: () => void;
 }
-
-const COUNTRY_CENTERS: Record<SupportedCountry, { lat: number; lng: number }> = {
-  UK: { lat: 51.5074, lng: -0.1278 },
-  USA: { lat: 40.7128, lng: -74.006 },
-  UAE: { lat: 25.2048, lng: 55.2708 },
-  India: { lat: 19.076, lng: 72.8777 },
-};
 
 export const FindLeadsPage: React.FC<FindLeadsPageProps> = ({
   defaultCountry,
@@ -48,7 +41,7 @@ export const FindLeadsPage: React.FC<FindLeadsPageProps> = ({
   // Search filter state
   const [country, setCountry] = useState<SupportedCountry>(defaultCountry || 'UK');
   const [stateRegion, setStateRegion] = useState('');
-  const [city, setCity] = useState('London');
+  const [city, setCity] = useState(() => getCountryMeta(defaultCountry || 'UK').defaultCity || 'London');
   const [postcode, setPostcode] = useState('');
   const [category, setCategory] = useState<string>('Aesthetic Clinic');
   const [businessName, setBusinessName] = useState('');
@@ -65,7 +58,9 @@ export const FindLeadsPage: React.FC<FindLeadsPageProps> = ({
   const [searchError, setSearchError] = useState('');
   const [searchNotice, setSearchNotice] = useState('');
   const [lastQuery, setLastQuery] = useState('');
-  const [searchSource, setSearchSource] = useState<'google_places' | 'openstreetmap' | ''>('');
+  const [searchSource, setSearchSource] = useState<
+    'google_places' | 'serper_google_maps' | 'serpapi_google_maps' | 'openstreetmap' | ''
+  >('');
   const [serverMapCenter, setServerMapCenter] = useState<{ lat: number; lng: number } | null>(null);
   const [results, setResults] = useState<PlaceSearchResult[]>([]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -94,13 +89,7 @@ export const FindLeadsPage: React.FC<FindLeadsPageProps> = ({
   const handleCountryChange = (next: SupportedCountry) => {
     setCountry(next);
     setServerMapCenter(null);
-    const defaultCities: Record<SupportedCountry, string> = {
-      UK: 'London',
-      USA: 'New York',
-      UAE: 'Dubai',
-      India: 'Mumbai',
-    };
-    setCity(defaultCities[next]);
+    setCity(getCountryMeta(next).defaultCity || '');
   };
 
   const handleSearch = async (e: React.FormEvent) => {
@@ -112,7 +101,7 @@ export const FindLeadsPage: React.FC<FindLeadsPageProps> = ({
 
     try {
       const res = await apiRequest<{
-        source?: 'google_places' | 'openstreetmap';
+        source?: 'google_places' | 'serper_google_maps' | 'serpapi_google_maps' | 'openstreetmap';
         mapCenter?: { lat: number; lng: number };
         query: string;
         totalReturned: number;
@@ -146,6 +135,8 @@ export const FindLeadsPage: React.FC<FindLeadsPageProps> = ({
       const sourceLabel =
         res.source === 'openstreetmap'
           ? 'OpenStreetMap directory (free tier)'
+          : res.source === 'serper_google_maps' || res.source === 'serpapi_google_maps'
+          ? 'live Google Maps'
           : 'authorised Google Places';
       const parts = [
         `Found ${res.totalReturned} ${sourceLabel} result(s): ${res.uniqueCount} new, ${res.duplicateCount} already in your CRM.`,
@@ -324,7 +315,7 @@ export const FindLeadsPage: React.FC<FindLeadsPageProps> = ({
     if (serverMapCenter) {
       return serverMapCenter;
     }
-    return COUNTRY_CENTERS[country];
+    return getCountryMeta(country).center;
   }, [geoResults, serverMapCenter, country]);
 
   return (
@@ -335,7 +326,7 @@ export const FindLeadsPage: React.FC<FindLeadsPageProps> = ({
             Prospect Map &amp; Business Finder
           </h2>
           <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">
-            Discover local businesses on a live interactive map across the UK, USA, UAE, and India.
+            Discover local businesses on a live interactive map across all countries worldwide.
           </p>
         </div>
         <button

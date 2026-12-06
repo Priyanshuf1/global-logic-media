@@ -132,7 +132,7 @@ export function computeLeadScore(input: LeadScoreInput): ScoreBreakdown {
   } else if (input.category && input.category !== 'Other') {
     businessRelevance = 18;
   }
-  if (['UK', 'USA', 'UAE', 'India'].includes(input.country)) {
+  if (input.country && input.country.trim()) {
     businessRelevance = Math.min(25, businessRelevance + 3);
   }
 

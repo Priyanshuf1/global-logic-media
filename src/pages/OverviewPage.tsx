@@ -191,7 +191,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                 Lead Acquisition by Country
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                UK, USA, UAE, and India coverage
+                Global prospect coverage across target markets
               </p>
             </div>
             <span className="text-xs font-medium text-slate-500 dark:text-slate-400 tabular-nums">

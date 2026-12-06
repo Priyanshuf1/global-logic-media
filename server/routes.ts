@@ -16,6 +16,7 @@ import {
 import { inspectPublicWebsite } from './enrichment';
 import { generateAiBusinessAudit, generateAiOutreach, generateAiProposal } from './ai';
 import { searchFreeOpenStreetMapPlaces } from './osmSearch';
+import { searchWithSerpApiMaps, searchWithSerperMaps } from './placesSearch';
 import {
   checkUkPecrCompliance,
   computeLeadScore,
@@ -23,35 +24,23 @@ import {
   normalizeDomain,
   validateEmailSyntax,
 } from '../src/utils/leadLogic';
-import type {
-  AccessStatus,
-  Lead,
-  NavSection,
-  PlaceSearchResult,
-  RegistrationMode,
-  SubscriberType,
-  SupportedCountry,
-  UserProfile,
-  UserRole,
+import {
+  getCountryMeta,
+  normalizeCountry,
+  type AccessStatus,
+  type Lead,
+  type NavSection,
+  type PlaceSearchResult,
+  type RegistrationMode,
+  type SubscriberType,
+  type SupportedCountry,
+  type UserProfile,
+  type UserRole,
 } from '../src/types';
 
 interface AuthedRequest extends Request {
   userProfile?: UserProfile;
 }
-
-const REGION_CODES: Record<SupportedCountry, string> = {
-  UK: 'gb',
-  USA: 'us',
-  UAE: 'ae',
-  India: 'in',
-};
-
-const COUNTRY_NAMES: Record<SupportedCountry, string> = {
-  UK: 'United Kingdom',
-  USA: 'United States',
-  UAE: 'United Arab Emirates',
-  India: 'India',
-};
 
 const VALID_SECTIONS: NavSection[] = [
   'overview',
@@ -356,9 +345,7 @@ export function createApiRouter() {
         return;
       }
 
-      const country: SupportedCountry = ['UK', 'USA', 'UAE', 'India'].includes(default_country)
-        ? default_country
-        : 'UK';
+      const country: SupportedCountry = normalizeCountry(default_country, 'UK');
 
       const existing = (await db.prepare(`SELECT id FROM profiles WHERE email = ?`).get(cleanEmail)) as
         | { id: string }
@@ -441,9 +428,7 @@ export function createApiRouter() {
       }
 
       const userId = newId('usr');
-      const country: SupportedCountry = ['UK', 'USA', 'UAE', 'India'].includes(default_country)
-        ? default_country
-        : 'UK';
+      const country: SupportedCountry = normalizeCountry(default_country, 'UK');
 
       await db
         .prepare(
@@ -776,9 +761,10 @@ export function createApiRouter() {
   router.patch('/auth/profile', requireAuth, async (req: AuthedRequest, res: Response) => {
     const { full_name, company_name, data_retention_days, default_country } = req.body || {};
     const retention = Math.max(30, Math.min(1825, Number(data_retention_days) || 365));
-    const country: SupportedCountry = ['UK', 'USA', 'UAE', 'India'].includes(default_country)
-      ? default_country
-      : req.userProfile!.default_country;
+    const country: SupportedCountry = normalizeCountry(
+      default_country,
+      req.userProfile!.default_country
+    );
 
     await db
       .prepare(
@@ -1024,6 +1010,8 @@ export function createApiRouter() {
   router.post('/leads/search', requireAuth, requireSection('find-leads'), searchLimiter, async (req: AuthedRequest, res: Response) => {
     try {
       const mapsKey = process.env.GOOGLE_MAPS_API_KEY || process.env.VITE_GOOGLE_MAPS_API_KEY;
+      const serperKey = process.env.SERPER_API_KEY;
+      const serpApiKey = process.env.SERPAPI_KEY;
 
       const {
         country = 'UK',
@@ -1039,30 +1027,22 @@ export function createApiRouter() {
         quantity = 10,
       } = req.body || {};
 
-      const validCountry: SupportedCountry = ['UK', 'USA', 'UAE', 'India'].includes(country)
-        ? country
-        : 'UK';
+      const validCountry: SupportedCountry = normalizeCountry(country, 'UK');
+      const countryMeta = getCountryMeta(validCountry);
       const targetCount = Math.max(1, Math.min(60, Number(quantity) || 10));
 
-      const locationParts = [city, stateRegion, postcode, COUNTRY_NAMES[validCountry]]
+      const locationParts = [city, stateRegion, postcode, countryMeta.label]
         .map((s) => String(s || '').trim())
         .filter(Boolean);
       const subjectPart = String(businessName || '').trim() || String(category || 'business').trim();
       const textQuery = `${subjectPart} in ${locationParts.join(', ')}`;
 
-      if (!mapsKey) {
-        const osmRes = await searchFreeOpenStreetMapPlaces({
-          country: validCountry,
-          stateRegion: String(stateRegion || '').trim(),
-          city: String(city || '').trim(),
-          postcode: String(postcode || '').trim(),
-          category: String(category || '').trim(),
-          businessName: String(businessName || '').trim(),
-          requireWebsite: Boolean(requireWebsite),
-          requirePhone: Boolean(requirePhone),
-          quantity: targetCount,
-        });
-
+      const respondWithDedupedResults = async (
+        source: 'google_places' | 'serper_google_maps' | 'serpapi_google_maps' | 'openstreetmap',
+        results: PlaceSearchResult[],
+        mapCenter?: { lat: number; lng: number },
+        resolvedQuery = textQuery
+      ) => {
         const existingLeads = (await db
           .prepare(`SELECT google_place_id, website, business_name, city FROM leads WHERE user_id = ?`)
           .all(req.userProfile!.id)) as unknown as Pick<
@@ -1070,154 +1050,203 @@ export function createApiRouter() {
           'google_place_id' | 'website' | 'business_name' | 'city'
         >[];
 
-        const { unique, duplicates } = deduplicateLeads(osmRes.results, existingLeads);
+        const { unique, duplicates } = deduplicateLeads(results, existingLeads);
         const combined = [...unique, ...duplicates.map((d) => d.candidate)];
 
         res.json({
-          source: 'openstreetmap',
-          mapCenter: osmRes.center,
-          query: textQuery,
+          source,
+          mapCenter: mapCenter || countryMeta.center,
+          query: resolvedQuery,
           totalReturned: combined.length,
           uniqueCount: unique.length,
           duplicateCount: duplicates.length,
+          maxPerQueryNote:
+            Number(quantity) > 60
+              ? 'Each live query returns up to 60 results. Narrow by postcode or neighbourhood to collect additional batches.'
+              : undefined,
           results: combined,
         });
-        return;
-      }
+      };
 
-      const fieldMask = [
-        'places.id',
-        'places.displayName',
-        'places.formattedAddress',
-        'places.internationalPhoneNumber',
-        'places.nationalPhoneNumber',
-        'places.websiteUri',
-        'places.rating',
-        'places.userRatingCount',
-        'places.primaryTypeDisplayName',
-        'places.googleMapsUri',
-        'places.regularOpeningHours',
-        'places.location',
-        'places.businessStatus',
-        'nextPageToken',
-      ].join(',');
+      const searchParams = {
+        country: validCountry,
+        stateRegion: String(stateRegion || '').trim(),
+        city: String(city || '').trim(),
+        postcode: String(postcode || '').trim(),
+        category: String(category || '').trim(),
+        businessName: String(businessName || '').trim(),
+        minRating: Number(minRating) || 0,
+        minReviews: Number(minReviews) || 0,
+        requireWebsite: Boolean(requireWebsite),
+        requirePhone: Boolean(requirePhone),
+        quantity: targetCount,
+      };
 
-      const collected: PlaceSearchResult[] = [];
-      let pageToken: string | undefined;
-      let pagesFetched = 0;
+      // Priority 1: Official Google Places API (New) if configured and active
+      if (mapsKey) {
+        const fieldMask = [
+          'places.id',
+          'places.displayName',
+          'places.formattedAddress',
+          'places.internationalPhoneNumber',
+          'places.nationalPhoneNumber',
+          'places.websiteUri',
+          'places.rating',
+          'places.userRatingCount',
+          'places.primaryTypeDisplayName',
+          'places.googleMapsUri',
+          'places.regularOpeningHours',
+          'places.location',
+          'places.businessStatus',
+          'nextPageToken',
+        ].join(',');
 
-      while (collected.length < targetCount && pagesFetched < 3) {
-        const body: Record<string, unknown> = {
-          textQuery,
-          regionCode: REGION_CODES[validCountry],
-          languageCode: 'en',
-          pageSize: Math.min(20, targetCount - collected.length),
-        };
-        if (Number(minRating) > 0) {
-          body.minRating = Math.min(5, Math.max(0.5, Number(minRating)));
-        }
-        if (pageToken) {
-          body.pageToken = pageToken;
-        }
+        const collected: PlaceSearchResult[] = [];
+        let pageToken: string | undefined;
+        let pagesFetched = 0;
+        let placesFailed = false;
 
-        const placesRes = await fetch('https://places.googleapis.com/v1/places:searchText', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Goog-Api-Key': mapsKey,
-            'X-Goog-FieldMask': fieldMask,
-            'X-Goog-Maps-Solution-ID': 'gmp_mcp_codeassist_v1_aistudio',
-          },
-          body: JSON.stringify(body),
-        });
+        while (collected.length < targetCount && pagesFetched < 3) {
+          const body: Record<string, unknown> = {
+            textQuery,
+            languageCode: 'en',
+            pageSize: Math.min(20, targetCount - collected.length),
+          };
+          if (countryMeta.regionCode) {
+            body.regionCode = countryMeta.regionCode;
+          }
+          if (Number(minRating) > 0) {
+            body.minRating = Math.min(5, Math.max(0.5, Number(minRating)));
+          }
+          if (pageToken) {
+            body.pageToken = pageToken;
+          }
 
-        const payload = (await placesRes.json()) as {
-          places?: Array<{
-            id?: string;
-            displayName?: { text?: string };
-            formattedAddress?: string;
-            internationalPhoneNumber?: string;
-            nationalPhoneNumber?: string;
-            websiteUri?: string;
-            rating?: number;
-            userRatingCount?: number;
-            primaryTypeDisplayName?: { text?: string };
-            googleMapsUri?: string;
-            regularOpeningHours?: { weekdayDescriptions?: string[] };
-            location?: { latitude?: number; longitude?: number };
-            businessStatus?: string;
-          }>;
-          nextPageToken?: string;
-          error?: { status?: string; message?: string; code?: number };
-        };
-
-        if (!placesRes.ok) {
-          const isQuota =
-            placesRes.status === 429 || payload.error?.status === 'RESOURCE_EXHAUSTED';
-          res.status(isQuota ? 429 : 502).json({
-            quotaExceeded: isQuota,
-            error:
-              payload.error?.message ||
-              `Google Places API returned HTTP ${placesRes.status}.`,
-            results: [],
+          const placesRes = await fetch('https://places.googleapis.com/v1/places:searchText', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Goog-Api-Key': mapsKey,
+              'X-Goog-FieldMask': fieldMask,
+              'X-Goog-Maps-Solution-ID': 'gmp_mcp_codeassist_v1_aistudio',
+            },
+            body: JSON.stringify(body),
           });
-          return;
-        }
 
-        const batch = payload.places || [];
-        for (const p of batch) {
-          const result: PlaceSearchResult = {
-            google_place_id: p.id || '',
-            business_name: p.displayName?.text || 'Unnamed Business',
-            category: p.primaryTypeDisplayName?.text || String(category),
-            country: validCountry,
-            city: String(city || '').trim(),
-            address: p.formattedAddress || '',
-            phone: p.internationalPhoneNumber || p.nationalPhoneNumber || '',
-            website: p.websiteUri || '',
-            google_rating: typeof p.rating === 'number' ? p.rating : null,
-            review_count: typeof p.userRatingCount === 'number' ? p.userRatingCount : null,
-            google_maps_url: p.googleMapsUri || '',
-            opening_hours: p.regularOpeningHours?.weekdayDescriptions?.slice(0, 2).join(' | ') || '',
-            lat: typeof p.location?.latitude === 'number' ? p.location.latitude : null,
-            lng: typeof p.location?.longitude === 'number' ? p.location.longitude : null,
-            business_status: p.businessStatus || '',
+          const payload = (await placesRes.json()) as {
+            places?: Array<{
+              id?: string;
+              displayName?: { text?: string };
+              formattedAddress?: string;
+              internationalPhoneNumber?: string;
+              nationalPhoneNumber?: string;
+              websiteUri?: string;
+              rating?: number;
+              userRatingCount?: number;
+              primaryTypeDisplayName?: { text?: string };
+              googleMapsUri?: string;
+              regularOpeningHours?: { weekdayDescriptions?: string[] };
+              location?: { latitude?: number; longitude?: number };
+              businessStatus?: string;
+            }>;
+            nextPageToken?: string;
+            error?: { status?: string; message?: string; code?: number };
           };
 
-          if (requireWebsite && !result.website) continue;
-          if (requirePhone && !result.phone) continue;
-          if (Number(minReviews) > 0 && (result.review_count ?? 0) < Number(minReviews)) continue;
+          if (!placesRes.ok) {
+            const hasFallback = Boolean(serperKey || serpApiKey);
+            if (hasFallback || placesRes.status === 403 || placesRes.status === 429) {
+              console.warn('Google Places API unavailable, falling back:', placesRes.status, payload.error?.message);
+              placesFailed = true;
+              break;
+            }
+            const isQuota =
+              placesRes.status === 429 || payload.error?.status === 'RESOURCE_EXHAUSTED';
+            res.status(isQuota ? 429 : 502).json({
+              quotaExceeded: isQuota,
+              error:
+                payload.error?.message ||
+                `Google Places API returned HTTP ${placesRes.status}.`,
+              results: [],
+            });
+            return;
+          }
 
-          collected.push(result);
+          const batch = payload.places || [];
+          for (const p of batch) {
+            const result: PlaceSearchResult = {
+              google_place_id: p.id || '',
+              business_name: p.displayName?.text || 'Unnamed Business',
+              category: p.primaryTypeDisplayName?.text || String(category),
+              country: validCountry,
+              city: String(city || '').trim(),
+              address: p.formattedAddress || '',
+              phone: p.internationalPhoneNumber || p.nationalPhoneNumber || '',
+              website: p.websiteUri || '',
+              google_rating: typeof p.rating === 'number' ? p.rating : null,
+              review_count: typeof p.userRatingCount === 'number' ? p.userRatingCount : null,
+              google_maps_url: p.googleMapsUri || '',
+              opening_hours: p.regularOpeningHours?.weekdayDescriptions?.slice(0, 2).join(' | ') || '',
+              lat: typeof p.location?.latitude === 'number' ? p.location.latitude : null,
+              lng: typeof p.location?.longitude === 'number' ? p.location.longitude : null,
+              business_status: p.businessStatus || '',
+            };
+
+            if (requireWebsite && !result.website) continue;
+            if (requirePhone && !result.phone) continue;
+            if (Number(minReviews) > 0 && (result.review_count ?? 0) < Number(minReviews)) continue;
+
+            collected.push(result);
+          }
+
+          pagesFetched += 1;
+          pageToken = payload.nextPageToken;
+          if (!pageToken) break;
         }
 
-        pagesFetched += 1;
-        pageToken = payload.nextPageToken;
-        if (!pageToken) break;
+        if (!placesFailed) {
+          await respondWithDedupedResults('google_places', collected);
+          return;
+        }
       }
 
-      // Live deduplication against user's existing saved leads
-      const existingLeads = (await db
-        .prepare(`SELECT google_place_id, website, business_name, city FROM leads WHERE user_id = ?`)
-        .all(req.userProfile!.id)) as unknown as Pick<
-        Lead,
-        'google_place_id' | 'website' | 'business_name' | 'city'
-      >[];
+      // Priority 2: Serper.dev Google Maps (live phones, ratings, reviews, websites — no Google billing required)
+      if (serperKey) {
+        try {
+          const serperRes = await searchWithSerperMaps(searchParams, serperKey);
+          if (serperRes.results.length > 0 || !serpApiKey) {
+            await respondWithDedupedResults(
+              'serper_google_maps',
+              serperRes.results,
+              countryMeta.center,
+              serperRes.query
+            );
+            return;
+          }
+        } catch (serperErr) {
+          console.warn('Serper Maps error, falling back:', serperErr);
+        }
+      }
 
-      const { unique, duplicates } = deduplicateLeads(collected, existingLeads);
-      const combined = [...unique, ...duplicates.map((d) => d.candidate)];
+      // Priority 3: SerpApi Google Maps (live phones, ratings, reviews, websites, hours)
+      if (serpApiKey) {
+        try {
+          const serpRes = await searchWithSerpApiMaps(searchParams, serpApiKey);
+          await respondWithDedupedResults(
+            'serpapi_google_maps',
+            serpRes.results,
+            countryMeta.center,
+            serpRes.query
+          );
+          return;
+        } catch (serpErr) {
+          console.warn('SerpApi Maps error, falling back to OSM:', serpErr);
+        }
+      }
 
-      res.json({
-        query: textQuery,
-        totalReturned: combined.length,
-        uniqueCount: unique.length,
-        duplicateCount: duplicates.length,
-        maxPerQueryNote:
-          Number(quantity) > 60
-            ? 'Google Places Text Search API returns up to 60 results per single query. Narrow by postcode or neighbourhood to collect additional batches.'
-            : undefined,
-        results: combined,
-      });
+      // Priority 4: Free OpenStreetMap + Nominatim + Photon fallback
+      const osmRes = await searchFreeOpenStreetMapPlaces(searchParams);
+      await respondWithDedupedResults('openstreetmap', osmRes.results, osmRes.center);
     } catch (err) {
       console.error('Places search error:', err);
       res.status(500).json({ error: 'Business search failed due to a network error.', results: [] });
@@ -1313,11 +1342,7 @@ export function createApiRouter() {
       return { lead: matched, duplicate: true };
     }
 
-    const country: SupportedCountry = ['UK', 'USA', 'UAE', 'India'].includes(
-      String(payload.country)
-    )
-      ? (String(payload.country) as SupportedCountry)
-      : 'UK';
+    const country: SupportedCountry = normalizeCountry(payload.country, 'UK');
 
     const category = String(payload.category || 'Other').trim();
     const score = computeLeadScore({
@@ -2742,6 +2767,8 @@ export function createApiRouter() {
     const byProvider = new Map(rows.map((r) => [r.provider, r]));
     const baseUrl = getAppBaseUrl(req);
     const hasMaps = Boolean(process.env.GOOGLE_MAPS_API_KEY || process.env.VITE_GOOGLE_MAPS_API_KEY);
+    const hasSerper = Boolean(process.env.SERPER_API_KEY);
+    const hasSerpApi = Boolean(process.env.SERPAPI_KEY);
     const hasAi = Boolean(process.env.GEMINI_API_KEY || process.env.OPENAI_API_KEY);
     const hasLinkedIn = Boolean(process.env.LINKEDIN_CLIENT_ID && process.env.LINKEDIN_CLIENT_SECRET);
     const hasMeta = Boolean(process.env.META_APP_ID && process.env.META_APP_SECRET);
@@ -2751,6 +2778,19 @@ export function createApiRouter() {
     const liRow = byProvider.get('linkedin');
     const igRow = byProvider.get('instagram');
 
+    const discoveryLabel = hasMaps
+      ? 'Google Places API (New) Active'
+      : hasSerper
+      ? 'Live Google Maps Directory Active (Serper)'
+      : hasSerpApi
+      ? 'Live Google Maps Directory Active (SerpApi)'
+      : 'OpenStreetMap Free Map & Search Active ($0 Tier)';
+
+    const discoveryDescription =
+      hasMaps || hasSerper || hasSerpApi
+        ? 'Powers global business discovery with live phone numbers, websites, star ratings, review counts, and interactive map pins.'
+        : 'Interactive Leaflet + OpenStreetMap map and live global business discovery running free with zero billing required.';
+
     res.json({
       appBaseUrl: baseUrl,
       integrations: [
@@ -2758,12 +2798,8 @@ export function createApiRouter() {
           provider: 'google_maps',
           name: 'Maps & Business Discovery',
           status: 'Connected',
-          accountLabel: hasMaps
-            ? 'Google Places API (New) Active'
-            : 'OpenStreetMap Free Map & Search Active ($0 Tier)',
-          description: hasMaps
-            ? 'Powers authorised Places Text Search, Place Details, and interactive prospect map pins.'
-            : 'Interactive Leaflet + OpenStreetMap map and live local business discovery running free with zero Google billing required.',
+          accountLabel: discoveryLabel,
+          description: discoveryDescription,
           callbackUrl: '',
         },
         {
@@ -3377,9 +3413,7 @@ export function createApiRouter() {
             )
           : null;
 
-      const country: SupportedCountry = ['UK', 'USA', 'UAE', 'India'].includes(default_country)
-        ? default_country
-        : 'UK';
+      const country: SupportedCountry = normalizeCountry(default_country, 'UK');
 
       const passwordHash = cleanPassword ? hashPassword(cleanPassword) : '';
       const storedProvider = isGoogleOnly && !cleanPassword ? 'google' : 'email';
