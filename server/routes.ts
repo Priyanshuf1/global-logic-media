@@ -3347,8 +3347,8 @@ export function createApiRouter() {
            LEFT JOIN profiles p ON p.id = a.user_id
            WHERE a.activity_type IN (
              'super_admin_created', 'access_requested', 'google_access_requested',
-             'member_invited', 'member_updated', 'member_removed', 'access_policy_updated',
-             'account_created', 'google_signin'
+             'member_invited', 'member_invite_sent', 'member_updated', 'member_removed',
+             'access_policy_updated', 'account_created', 'google_signin'
            )
            ORDER BY a.created_at DESC LIMIT 30`
         )
@@ -3400,7 +3400,9 @@ export function createApiRouter() {
       const assignedRole: 'admin' | 'member' = role === 'admin' ? 'admin' : 'member';
       const exists = await db.prepare(`SELECT id FROM profiles WHERE email = ?`).get(cleanEmail);
       if (exists) {
-        res.status(409).json({ error: 'A user with this email already exists.' });
+        res.status(409).json({
+          error: `An account for ${cleanEmail} already exists in the directory below. Use the Invite button on their row to send or copy their sign-in details.`,
+        });
         return;
       }
 
@@ -3463,6 +3465,81 @@ export function createApiRouter() {
       res.status(500).json({ error: 'Unable to create member account.' });
     }
   });
+
+  router.post(
+    '/admin/users/:id/send-invite',
+    requireAuth,
+    requireSuperAdmin,
+    async (req: AuthedRequest, res: Response) => {
+      try {
+        const targetId = req.params.id;
+        const accessToken = String(req.headers['x-google-access-token'] || '').trim();
+        const { subject, body } = req.body || {};
+
+        const target = (await db.prepare(`SELECT * FROM profiles WHERE id = ?`).get(targetId)) as
+          | Record<string, unknown>
+          | undefined;
+        if (!target) {
+          res.status(404).json({ error: 'Member not found.' });
+          return;
+        }
+        if (normalizeAccessStatus(target.access_status) !== 'active') {
+          res.status(400).json({ error: 'Approve the member before sending an invitation email.' });
+          return;
+        }
+
+        const recipientEmail = String(target.email || '').trim().toLowerCase();
+        if (!validateEmailSyntax(recipientEmail).valid) {
+          res.status(400).json({ error: 'Member does not have a valid email address.' });
+          return;
+        }
+        if (!accessToken) {
+          res.status(401).json({
+            needsGoogleAuth: true,
+            error: 'Authorize Gmail to send the invitation email directly, or use "Open in Gmail Web" below.',
+          });
+          return;
+        }
+
+        const portalUrl = getAppBaseUrl(req);
+        const cleanSubject = String(subject || '').trim() || 'Your Global Logic Media LeadPilot AI Access';
+        const cleanBody =
+          String(body || '').trim() ||
+          `Hi ${String(target.full_name || 'there')},\n\nYou now have approved access to Global Logic Media · LeadPilot AI.\n\nSign in here: ${portalUrl}\n\nClick "Sign in with Google" using ${recipientEmail}.\n\nBest,\n${req.userProfile!.full_name || req.userProfile!.email}`;
+
+        const raw = buildRawMimeEmail(recipientEmail, cleanSubject, cleanBody);
+        const gmailRes = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ raw }),
+        });
+
+        const data = (await gmailRes.json()) as { id?: string; error?: { message?: string } };
+        if (!gmailRes.ok) {
+          res.status(gmailRes.status).json({
+            needsGoogleAuth: gmailRes.status === 401 || gmailRes.status === 403,
+            error: data.error?.message || 'Gmail refused to send the invitation email.',
+          });
+          return;
+        }
+
+        await logActivity(
+          req.userProfile!.id,
+          null,
+          'member_invite_sent',
+          `Sent workspace invitation email via Gmail to ${maskEmail(recipientEmail)}`
+        );
+
+        res.json({ ok: true, gmailMessageId: data.id, sentTo: recipientEmail });
+      } catch (err) {
+        console.error('Admin send invite error:', err);
+        res.status(500).json({ error: 'Failed to send invitation email via Gmail.' });
+      }
+    }
+  );
 
   router.patch('/admin/users/:id', requireAuth, requireSuperAdmin, async (req: AuthedRequest, res: Response) => {
     try {

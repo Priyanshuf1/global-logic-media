@@ -1,19 +1,26 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  Check,
   CheckCircle2,
+  Copy,
+  ExternalLink,
   KeyRound,
   Lock,
+  Mail,
   Plus,
   RefreshCw,
+  Send,
   Shield,
   ShieldAlert,
   ShieldCheck,
   Trash2,
   UserCheck,
   UserX,
+  X,
 } from 'lucide-react';
 import type { AdminUserRecord, NavSection, RegistrationMode, UserProfile } from '../types';
 import { apiRequest } from '../lib/api';
+import { getWorkspaceAccessToken, googleSignInWithWorkspace } from '../lib/firebase';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { formatDateShort } from '../utils/exportHelpers';
 
@@ -24,6 +31,15 @@ interface SecurityLogEntry {
   created_at: string;
   actor_email?: string;
   actor_name?: string;
+}
+
+interface InviteShareTarget {
+  id: string;
+  full_name: string;
+  email: string;
+  role: 'admin' | 'member';
+  auth_provider: 'google' | 'email';
+  tempPassword?: string;
 }
 
 interface AccessControlPageProps {
@@ -78,6 +94,91 @@ export const AccessControlPage: React.FC<AccessControlPageProps> = ({ currentUse
   const [newPasswordInput, setNewPasswordInput] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<AdminUserRecord | null>(null);
 
+  // Shareable onboarding invite card state
+  const [inviteShare, setInviteShare] = useState<InviteShareTarget | null>(null);
+  const [sendingInviteEmail, setSendingInviteEmail] = useState(false);
+  const [copiedInviteType, setCopiedInviteType] = useState<'message' | 'link' | null>(null);
+
+  const portalUrl =
+    typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : 'https://global-logic-media.vercel.app';
+
+  const buildInviteContent = (target: InviteShareTarget) => {
+    const roleName = target.role === 'admin' ? 'Admin' : 'Member';
+    const subject = 'Your Global Logic Media · LeadPilot AI Workspace Access';
+    const loginGuide =
+      target.auth_provider === 'google' || !target.tempPassword
+        ? `1. Open the workspace portal: ${portalUrl}\n2. Click "Sign in with Google (Approved Members)"\n3. Choose ${target.email}`
+        : `1. Open the workspace portal: ${portalUrl}\n2. Sign in with Work Email: ${target.email}\n3. Temporary Password: ${target.tempPassword}\n   (Or click "Sign in with Google" using ${target.email})`;
+    const body = `Hi ${target.full_name || 'there'},\n\nYou have been granted approved ${roleName} access to Global Logic Media · LeadPilot AI.\n\nHow to sign in:\n${loginGuide}\n\nNote: Access is already enabled for ${target.email}. No separate signup request is needed.\n\nBest regards,\n${currentUser.full_name || currentUser.email}`;
+    return { subject, body };
+  };
+
+  const openGmailWebCompose = (target: InviteShareTarget) => {
+    const { subject, body } = buildInviteContent(target);
+    const gmailUrl = `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(
+      target.email
+    )}&su=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+    window.open(gmailUrl, '_blank', 'noopener,noreferrer');
+  };
+
+  const openMailtoCompose = (target: InviteShareTarget) => {
+    const { subject, body } = buildInviteContent(target);
+    window.location.href = `mailto:${encodeURIComponent(target.email)}?subject=${encodeURIComponent(
+      subject
+    )}&body=${encodeURIComponent(body)}`;
+  };
+
+  const handleCopyInvite = async (kind: 'message' | 'link', target: InviteShareTarget) => {
+    const { body } = buildInviteContent(target);
+    const text = kind === 'link' ? portalUrl : body;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedInviteType(kind);
+      window.setTimeout(() => setCopiedInviteType(null), 2200);
+    } catch {
+      setError('Clipboard copy was blocked by the browser. Please copy the invite text manually.');
+    }
+  };
+
+  const handleSendInviteViaGmailApi = async (target: InviteShareTarget) => {
+    setError('');
+    setNotice('');
+    setSendingInviteEmail(true);
+    try {
+      let token = getWorkspaceAccessToken();
+      if (!token) {
+        const authRes = await googleSignInWithWorkspace();
+        token = authRes.accessToken;
+      }
+      if (!token) {
+        throw new Error(
+          'Google Workspace Gmail authorization did not return a send token. Use "Open in Gmail" instead.'
+        );
+      }
+      const { subject, body } = buildInviteContent(target);
+      await apiRequest(`/api/admin/users/${target.id}/send-invite`, {
+        method: 'POST',
+        includeGoogleToken: true,
+        body: { subject, body },
+      });
+      setNotice(`Invitation email sent via Gmail to ${target.email}.`);
+      await loadDirectory();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to send email via Gmail API.';
+      if (msg.includes('auth/popup-blocked')) {
+        setError(
+          'Popup blocked for Gmail API authorization. Click "Open in Gmail Web" or "Copy Invite Message" below instead.'
+        );
+      } else {
+        setError(msg);
+      }
+    } finally {
+      setSendingInviteEmail(false);
+    }
+  };
+
   const loadDirectory = useCallback(async () => {
     setLoading(true);
     setError('');
@@ -126,23 +227,32 @@ export const AccessControlPage: React.FC<AccessControlPageProps> = ({ currentUse
     setError('');
     setNotice('');
     setCreating(true);
+    const createdPassword = inviteAuthMethod === 'password' ? invitePassword : '';
     try {
-      await apiRequest('/api/admin/users', {
+      const res = await apiRequest<{ user: AdminUserRecord }>('/api/admin/users', {
         method: 'POST',
         body: {
           full_name: inviteName,
           email: inviteEmail,
           auth_provider: inviteAuthMethod === 'google' ? 'google' : 'email',
-          password: inviteAuthMethod === 'google' ? '' : invitePassword,
+          password: createdPassword,
           company_name: inviteCompany,
           role: inviteRole,
           allowed_sections: inviteAllSections ? null : inviteSections,
         },
       });
+      setInviteShare({
+        id: res.user.id,
+        full_name: res.user.full_name,
+        email: res.user.email,
+        role: res.user.role === 'admin' ? 'admin' : 'member',
+        auth_provider: res.user.auth_provider,
+        tempPassword: createdPassword || undefined,
+      });
       setNotice(
         inviteAuthMethod === 'google'
-          ? `Approved ${inviteRole} access granted for ${inviteEmail}. They can now tap "Sign in with Google".`
-          : `Approved ${inviteRole} account created for ${inviteEmail} (Email/Password or Google Sign-In).`
+          ? `Approved ${inviteRole} access created for ${res.user.email}. Send or copy their sign-in link using the Invitation panel below.`
+          : `Approved ${inviteRole} account created for ${res.user.email}. Send or copy their login details using the Invitation panel below.`
       );
       setInviteName('');
       setInviteEmail('');
@@ -167,7 +277,7 @@ export const AccessControlPage: React.FC<AccessControlPageProps> = ({ currentUse
       new_password?: string;
     },
     successMsg: string
-  ) => {
+  ): Promise<boolean> => {
     setBusyId(userId);
     setError('');
     setNotice('');
@@ -178,8 +288,10 @@ export const AccessControlPage: React.FC<AccessControlPageProps> = ({ currentUse
       });
       setNotice(successMsg);
       await loadDirectory();
+      return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update member.');
+      return false;
     } finally {
       setBusyId(null);
     }
@@ -208,13 +320,25 @@ export const AccessControlPage: React.FC<AccessControlPageProps> = ({ currentUse
   const handleResetPassword = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!resetPasswordTarget) return;
-    await handleUpdateUser(
-      resetPasswordTarget.id,
-      { new_password: newPasswordInput },
-      `Password reset for ${resetPasswordTarget.email}. Active sessions were revoked.`
+    const target = resetPasswordTarget;
+    const updatedPassword = newPasswordInput;
+    const ok = await handleUpdateUser(
+      target.id,
+      { new_password: updatedPassword },
+      `Password reset for ${target.email}. Active sessions were revoked.`
     );
-    setResetPasswordTarget(null);
-    setNewPasswordInput('');
+    if (ok) {
+      setInviteShare({
+        id: target.id,
+        full_name: target.full_name,
+        email: target.email,
+        role: target.role === 'admin' ? 'admin' : 'member',
+        auth_provider: 'email',
+        tempPassword: updatedPassword,
+      });
+      setResetPasswordTarget(null);
+      setNewPasswordInput('');
+    }
   };
 
   const handleDeleteMember = async () => {
@@ -285,6 +409,102 @@ export const AccessControlPage: React.FC<AccessControlPageProps> = ({ currentUse
           <span>{notice}</span>
         </div>
       )}
+
+      {inviteShare && (() => {
+        const { subject, body } = buildInviteContent(inviteShare);
+        return (
+          <section className="glm-cream-card rounded-xl border border-brand-500/35 p-5 space-y-3">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <div className="inline-flex items-center gap-1.5 text-xs font-bold text-brand-700 dark:text-brand-300">
+                  <Mail className="h-3.5 w-3.5" />
+                  Send Access Invitation — {inviteShare.full_name} ({inviteShare.email})
+                </div>
+                <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-300">
+                  Access is active in the database. Note: the server does not send automatic emails, so send or copy this invite link for them to sign in right away.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInviteShare(null)}
+                aria-label="Dismiss invitation panel"
+                className="p-1 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="rounded-lg border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] p-3 text-[11px] font-mono text-slate-700 dark:text-slate-200 whitespace-pre-wrap leading-relaxed">
+              <div className="font-semibold text-slate-900 dark:text-white mb-1">
+                Subject: {subject}
+              </div>
+              {body}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => openGmailWebCompose(inviteShare)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 hover:bg-brand-700 px-3.5 py-2 text-xs font-semibold text-white"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                Open in Gmail Web
+              </button>
+              <button
+                type="button"
+                disabled={sendingInviteEmail}
+                onClick={() => void handleSendInviteViaGmailApi(inviteShare)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#1a1820] disabled:opacity-50"
+              >
+                <Send className="h-3.5 w-3.5 text-brand-500" />
+                {sendingInviteEmail ? 'Sending via Gmail...' : 'Send via Connected Gmail'}
+              </button>
+              <button
+                type="button"
+                onClick={() => openMailtoCompose(inviteShare)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#1a1820]"
+              >
+                <Mail className="h-3.5 w-3.5" />
+                Mail App
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleCopyInvite('message', inviteShare)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#1a1820]"
+              >
+                {copiedInviteType === 'message' ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-emerald-500" />
+                    Copied Message
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5" />
+                    Copy Invite Message
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleCopyInvite('link', inviteShare)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-[#2a2832] bg-white dark:bg-[#111115] px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#1a1820]"
+              >
+                {copiedInviteType === 'link' ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-emerald-500" />
+                    Copied URL
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5" />
+                    Copy Login URL
+                  </>
+                )}
+              </button>
+            </div>
+          </section>
+        );
+      })()}
 
       {/* Summary KPIs */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
@@ -432,8 +652,8 @@ export const AccessControlPage: React.FC<AccessControlPageProps> = ({ currentUse
 
           <p className="text-[11px] text-slate-500 dark:text-slate-400">
             {inviteAuthMethod === 'google'
-              ? 'Add their Gmail / Google Workspace email — no password needed. They sign in by clicking "Sign in with Google".'
-              : 'Set a temporary password for Email/Password login. They can still click "Sign in with Google" with the same email.'}
+              ? 'Add their Gmail / Google Workspace email — no password needed. After saving, click Open in Gmail Web or Copy Invite to share their sign-in link (no background auto-email is sent).'
+              : 'Set a temporary password for Email/Password login. After saving, send or copy their credentials from the Invitation card (no background auto-email is sent).'}
           </p>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -651,34 +871,62 @@ export const AccessControlPage: React.FC<AccessControlPageProps> = ({ currentUse
                               <button
                                 type="button"
                                 disabled={busy}
-                                onClick={() =>
-                                  void handleUpdateUser(
+                                onClick={async () => {
+                                  const ok = await handleUpdateUser(
                                     u.id,
                                     { access_status: 'active' },
                                     `Approved workspace access for ${u.email}.`
-                                  )
-                                }
+                                  );
+                                  if (ok) {
+                                    setInviteShare({
+                                      id: u.id,
+                                      full_name: u.full_name,
+                                      email: u.email,
+                                      role: u.role === 'admin' ? 'admin' : 'member',
+                                      auth_provider: u.auth_provider,
+                                    });
+                                  }
+                                }}
                                 className="inline-flex items-center gap-1 rounded-md bg-emerald-600 hover:bg-emerald-700 px-2.5 py-1 text-[11px] font-semibold text-white"
                               >
                                 <UserCheck className="h-3 w-3" />
                                 Approve
                               </button>
                             ) : (
-                              <button
-                                type="button"
-                                disabled={busy}
-                                onClick={() =>
-                                  void handleUpdateUser(
-                                    u.id,
-                                    { access_status: 'suspended' },
-                                    `Suspended access and revoked sessions for ${u.email}.`
-                                  )
-                                }
-                                className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-[11px] font-medium text-amber-700 dark:text-amber-300"
-                              >
-                                <UserX className="h-3 w-3" />
-                                Suspend
-                              </button>
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setInviteShare({
+                                      id: u.id,
+                                      full_name: u.full_name,
+                                      email: u.email,
+                                      role: u.role === 'admin' ? 'admin' : 'member',
+                                      auth_provider: u.auth_provider,
+                                    });
+                                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-md border border-brand-500/40 bg-brand-500/10 px-2.5 py-1 text-[11px] font-semibold text-brand-700 dark:text-brand-300 hover:bg-brand-500/20"
+                                >
+                                  <Mail className="h-3 w-3" />
+                                  Invite
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    void handleUpdateUser(
+                                      u.id,
+                                      { access_status: 'suspended' },
+                                      `Suspended access and revoked sessions for ${u.email}.`
+                                    )
+                                  }
+                                  className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-[11px] font-medium text-amber-700 dark:text-amber-300"
+                                >
+                                  <UserX className="h-3 w-3" />
+                                  Suspend
+                                </button>
+                              </>
                             )}
 
                             <button
