@@ -190,13 +190,13 @@ export const OutreachStudioPage: React.FC<OutreachStudioPageProps> = ({
           approval_status: status,
         },
       });
+      await loadData();
+      onOutreachUpdated();
       setNotice(
         status === 'manual_logged'
           ? `Recorded compliant manual ${channel} outreach to ${selectedLead.business_name}.`
           : `Saved outreach draft to CRM history.`
       );
-      await loadData();
-      onOutreachUpdated();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save outreach record.');
     }
